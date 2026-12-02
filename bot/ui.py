@@ -86,6 +86,8 @@ HELP = """<b>Как разделить счёт</b>
 • <code>shared</code> — общее (чай, хлеб): делится поровну на всех участников, включая тебя.
 • <code>service_percent</code> — обслуживание в процентах, добавляется к доле каждого.
 • <code>total</code> — итог по чеку, необязательно: я сверю его со своим подсчётом.
+• <code>people</code> — сколько всего ело человек, включая тебя, необязательно. Тогда общее сразу делится на это число, \
+и каждый, кто отметился, сразу получает сумму и карту, не дожидаясь остальных.
 3. Выбери группу. Я опубликую счёт, и каждый отметит кнопками, что ел.
 4. Нажми «Закрыть счёт». Каждому придёт сумма и твоя карта. Ты увидишь, кто уже скинул, и сможешь пингануть остальных.
 
@@ -102,7 +104,8 @@ EXAMPLE = """{
     {"name": "Хлеб", "price": 4000, "qty": 2}
   ],
   "service_percent": 15,
-  "total": 221950
+  "total": 221950,
+  "people": 3
 }"""
 
 
@@ -154,11 +157,17 @@ def bill_text(cfg: Config, bill, payer, items: list[Item], claims: dict[int, dic
 
     status = bill["status"]
     if status == "open":
+        early = {d["user_id"]: d for d in debts or []}  # bills with "people": amounts already sent
         if split.amounts:
-            lines.append("\n<b>Кто сколько</b> (предварительно, общее пересчитается)")
+            head = (f"(общее делится на {bill['people']} чел., суммы окончательные)" if bill.get("people")
+                    else "(предварительно, общее пересчитается)")
+            lines.append(f"\n<b>Кто сколько</b> {head}")
             for u, a in split.amounts.items():
-                lines.append(f"• {name(u)} — {money(a, cfg)}" + (" (платил)" if u == payer["id"] else ""))
-        lines.append("\nНажми кнопку ниже и отметь, что ты ел.")
+                d = early.get(u)
+                mark = (STATUS.get(d["status"], "⏳") + " ") if d else "• "
+                amount = d["amount"] if d else a
+                lines.append(f"{mark}{name(u)} — {money(amount, cfg)}" + (" (платил)" if u == payer["id"] else ""))
+        lines.append("\nНажми кнопку ниже и отметь, что ты ел." + (" Сумму и карту пришлю сразу." if bill.get("people") else ""))
     elif debts is not None:
         lines.append("\n<b>Кто сколько</b>")
         for u, a in split.amounts.items():
@@ -174,7 +183,7 @@ def bill_text(cfg: Config, bill, payer, items: list[Item], claims: dict[int, dic
         else:
             lines.append("\n⏳ ждём · 🕓 ждёт подтверждения · ⏰ отложил · ✅ скинул")
     if split.unclaimed and status != "done":
-        un = ", ".join(f"{escape(it.name)} ×{n}" for it, n, _ in split.unclaimed)
+        un = ", ".join(f"{escape(it.name)}: {n} чел." if it.id == 0 else f"{escape(it.name)} ×{n}" for it, n, _ in split.unclaimed)
         lines.append(f"\nНе выбрано: {un} — {money(split.unclaimed_total, cfg)}")
     return "\n".join(lines)
 

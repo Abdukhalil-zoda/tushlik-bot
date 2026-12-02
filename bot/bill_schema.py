@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 MAX_ITEMS = 60
 MAX_QTY = 100
 MAX_NAME = 64
+MAX_PEOPLE = 50
 
 
 class BillError(ValueError):
@@ -31,6 +32,7 @@ class Draft:
     items: list[DraftItem]
     service_percent: Decimal
     total: int | None  # what the receipt says, only used for a sanity check
+    people: int | None = None  # how many ate, payer included; lets everyone pay right after picking
 
 
 def _money(v, where: str, problems: list[str]) -> int | None:
@@ -103,7 +105,10 @@ def parse(text: str) -> Draft:
     total = None
     if data.get("total") is not None:
         total = _money(data["total"], "total", problems)
+    people = data.get("people")
+    if people is not None and (not isinstance(people, int) or isinstance(people, bool) or not 1 <= people <= MAX_PEOPLE):
+        problems.append(f"people — сколько человек ели (вместе с тобой), целое от 1 до {MAX_PEOPLE}")
     if problems:
         raise BillError(problems)
     title = str(data.get("title") or "Обед").strip()[:MAX_NAME]
-    return Draft(title, items, svc, total)
+    return Draft(title, items, svc, total, people)

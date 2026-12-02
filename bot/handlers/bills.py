@@ -10,7 +10,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from .. import ui
 from ..bill_schema import BillError, parse
-from ..core import Ctx, close_bill, dm, refresh_group, split_of
+from ..core import Ctx, close_bill, dm, refresh_group, send_debt, split_of
 from ..split import bill_total
 
 log = logging.getLogger(__name__)
@@ -111,6 +111,14 @@ async def post(cb: CallbackQuery, callback_data: ui.Post, ctx: Ctx):
 # --- 3. picking dishes in DM -------------------------------------------------------------
 
 
+async def locked(ctx: Ctx, bill, uid: int) -> bool:
+    """Bills with "people": after someone got their amount early, their picks are frozen (the amount is already sent)."""
+    return bool(bill["people"]) and uid != bill["payer_id"] and await ctx.repo.debt_for(bill["id"], uid) is not None
+
+
+LOCKED = "Твоя сумма уже отправлена. Если ошибся с блюдами, напиши тому, кто платил."
+
+
 async def picker_text(ctx: Ctx, bid: int, uid: int) -> tuple[str, dict[int, int]]:
     bill, items, claims, people, s = await split_of(ctx, bid)
     mine = {iid: c[uid] for iid, c in claims.items() if uid in c}
@@ -119,7 +127,10 @@ async def picker_text(ctx: Ctx, bid: int, uid: int) -> tuple[str, dict[int, int]
     if shared:
         lines.append("Общее делится на всех: " + ", ".join(ui.escape(it.name) for it in shared))
     if uid in s.amounts:
-        lines.append(f"\nСейчас твоя доля: <b>{ui.money(s.amounts[uid], ctx.cfg)}</b> (общее пересчитается, когда отметятся все)")
+        if bill["people"]:
+            lines.append(f"\nТвоя доля: <b>{ui.money(s.amounts[uid], ctx.cfg)}</b>. Нажми «Готово», и я сразу пришлю карту.")
+        else:
+            lines.append(f"\nСейчас твоя доля: <b>{ui.money(s.amounts[uid], ctx.cfg)}</b> (общее пересчитается, когда отметятся все)")
     return "\n".join(lines), mine
 
 
@@ -131,6 +142,9 @@ async def open_picker(m: Message, ctx: Ctx, bid: int, uid: int | None = None):
         return
     if not await is_member(ctx.bot, bill["chat_id"], uid):
         await m.answer("Отмечать могут только участники группы, где опубликован счёт.")
+        return
+    if await locked(ctx, bill, uid):
+        await m.answer(LOCKED + " Сумма и карта — в сообщении выше или в /menu → 📋 Мои счета.")
         return
     text, mine = await picker_text(ctx, bid, uid)
     await m.answer(text, reply_markup=ui.pick_kb(bid, await ctx.repo.items(bid), mine))
@@ -151,6 +165,9 @@ async def pick(cb: CallbackQuery, callback_data: ui.Pick, ctx: Ctx):
     bill = await ctx.repo.bill(bid)
     if not bill or bill["status"] != "open":
         await cb.answer("Счёт уже закрыт.", show_alert=True)
+        return
+    if await locked(ctx, bill, uid):
+        await cb.answer(LOCKED, show_alert=True)
         return
     item = next((it for it in await ctx.repo.items(bid) if it.id == callback_data.item), None)
     if not item:
@@ -178,6 +195,9 @@ async def picked(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
     if not bill or bill["status"] != "open":
         await cb.answer("Счёт уже закрыт.", show_alert=True)
         return
+    if await locked(ctx, bill, uid):
+        await cb.answer(LOCKED, show_alert=True)
+        return
     await ctx.repo.upsert_user(uid, cb.from_user.username, cb.from_user.first_name)
     if callback_data.a == "shared":
         await ctx.repo.join(bid, uid)
@@ -185,6 +205,14 @@ async def picked(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
     await refresh_group(ctx, bid)
     if callback_data.a == "done":
         _, _, _, _, s = await split_of(ctx, bid)
+        if bill["people"] and uid != bill["payer_id"] and s.amounts.get(uid, 0) > 0:
+            # The bill says how many ate, so this amount will not change: send it now, no need to wait for the rest.
+            if await ctx.repo.create_debt(bid, uid, s.amounts[uid]):
+                await cb.message.edit_text(f"✅ Записал. Твоя сумма: {ui.money(s.amounts[uid], ctx.cfg)}, она уже не изменится.")
+                await send_debt(ctx, await ctx.repo.debt_for(bid, uid), bill, await ctx.repo.user(bill["payer_id"]))
+                await refresh_group(ctx, bid)
+            await cb.answer("Записал")
+            return
         if uid in s.amounts:
             await cb.message.edit_text(
                 f"✅ Записал. Твоя доля сейчас {ui.money(s.amounts[uid], ctx.cfg)}. Когда платил закроет счёт, "
@@ -211,7 +239,8 @@ async def close(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
     if callback_data.a == "close" and (s.unclaimed or not s.amounts):
         b = InlineKeyboardBuilder()
         b.button(text="✅ Закрыть всё равно", callback_data=ui.BillA(bill=bid, a="close_ok"))
-        un = ", ".join(f"{ui.escape(it.name)} ×{n}" for it, n, _ in s.unclaimed) or "—"
+        un = ", ".join(f"{ui.escape(it.name)}: {n} чел." if it.id == 0 else f"{ui.escape(it.name)} ×{n}"
+                       for it, n, _ in s.unclaimed) or "—"
         sent = await dm(ctx, bill["payer_id"],
                         f"Никто не отметил: {un} ({ui.money(s.unclaimed_total, ctx.cfg)}). Эта часть останется на тебе. "
                         "Закрыть счёт сейчас?", b.as_markup())

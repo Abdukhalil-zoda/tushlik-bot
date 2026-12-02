@@ -41,7 +41,7 @@ async def split_of(ctx: Ctx, bid: int):
     claims = await ctx.repo.claims(bid)
     parts = await ctx.repo.participants(bid)
     people = {p["id"]: (p["first_name"], p["username"]) for p in parts}
-    s: Split = compute(items, claims, set(people), bill["service_percent"], ctx.cfg.round_to)
+    s: Split = compute(items, claims, set(people), bill["service_percent"], ctx.cfg.round_to, bill["people"])
     return bill, items, claims, people, s
 
 
@@ -50,7 +50,8 @@ async def refresh_group(ctx: Ctx, bid: int) -> None:
     if not bill["group_message_id"]:
         return
     payer = await ctx.repo.user(bill["payer_id"])
-    debts = await ctx.repo.debts(bid) if bill["status"] in ("closed", "done") else None
+    early = bill["status"] == "open" and bill["people"]  # people may already have their final amount and pay
+    debts = await ctx.repo.debts(bid) if bill["status"] in ("closed", "done") or early else None
     text = ui.bill_text(ctx.cfg, bill, payer, items, claims, people, s, debts)
     try:
         await ctx.bot.edit_message_text(text, chat_id=bill["chat_id"], message_id=bill["group_message_id"],
@@ -63,15 +64,16 @@ async def refresh_group(ctx: Ctx, bid: int) -> None:
 async def close_bill(ctx: Ctx, bid: int) -> int:
     """Freeze amounts, create debts, DM every debtor. Returns the number of debtors."""
     bill, items, claims, people, s = await split_of(ctx, bid)
-    owed = {u: a for u, a in s.amounts.items() if u != bill["payer_id"] and a > 0}
+    had = {d["user_id"] for d in await ctx.repo.debts(bid)}  # got their amount early (bill with "people")
+    owed = {u: a for u, a in s.amounts.items() if u != bill["payer_id"] and a > 0 and u not in had}
     await ctx.repo.create_debts(bid, owed)
     payer = await ctx.repo.user(bill["payer_id"])
     for d in await ctx.repo.debts(bid):
-        await send_debt(ctx, d, bill, payer)
-    if not owed:
-        await ctx.repo.set_status(bid, "done")
+        if d["user_id"] in owed:
+            await send_debt(ctx, d, bill, payer)
     await refresh_group(ctx, bid)
-    return len(owed)
+    await maybe_done(ctx, bid)  # nobody owes anything, or the early ones have all paid already
+    return len(owed) + len(had)
 
 
 async def send_debt(ctx: Ctx, debt, bill, payer, prefix: str = "") -> bool:
@@ -83,12 +85,17 @@ async def send_debt(ctx: Ctx, debt, bill, payer, prefix: str = "") -> bool:
 
 
 async def maybe_done(ctx: Ctx, bid: int) -> None:
+    bill = await ctx.repo.bill(bid)
+    if bill["status"] != "closed":  # an open bill can have early debts, but it is not finished
+        return
     debts = await ctx.repo.debts(bid)
-    if debts and all(d["status"] == "confirmed" for d in debts):
-        bill = await ctx.repo.bill(bid)
-        if bill["status"] == "done":
-            return
+    if not debts:
         await ctx.repo.set_status(bid, "done")
+        await refresh_group(ctx, bid)
+        return
+    if all(d["status"] == "confirmed" for d in debts):
+        await ctx.repo.set_status(bid, "done")
+        await refresh_group(ctx, bid)
         total = sum(d["amount"] for d in debts)
         await dm(ctx, bill["payer_id"],
                  f"🎉 Все скинули за «{ui.escape(bill['title'])}»: {ui.money(total, ctx.cfg)}.\n\n"

@@ -5,7 +5,9 @@ Rules:
   If the picked portions are fewer than the dish quantity, each pays the unit price per portion
   and the rest stays unclaimed. If more people picked than there are portions (one pizza for three),
   the whole dish is split among them proportionally.
-- Shared things (tea, bread) are split equally among all participants.
+- Shared things (tea, bread) are split equally among all participants. If the bill says how many people
+  ate (`people_count`), each participant pays 1/people_count of them right away and the shares of those
+  who have not joined yet stay unclaimed, so nobody's amount changes when others join later.
 - Service percent is added on top of each person's subtotal.
 - Each amount is rounded UP to `round_to` (so the payer never loses money on rounding).
 """
@@ -30,6 +32,10 @@ class Item:
         return self.unit_price * self.qty
 
 
+# Placeholder for the shared part of people who have not joined yet (only when the bill says how many ate).
+SHARED_LEFT = Item(0, "Общее за тех, кто ещё не отметился", 0, 1, shared=True)
+
+
 @dataclass
 class Split:
     exact: dict[int, Fraction] = field(default_factory=dict)  # user -> amount before rounding
@@ -47,8 +53,9 @@ def round_up(x: Fraction, step: int) -> int:
 
 
 def compute(items: list[Item], claims: dict[int, dict[int, int]], participants: set[int],
-            service_percent: Decimal | int | float = 0, round_to: int = 1) -> Split:
-    """claims: item_id -> {user_id: portions}. participants: everyone who joined (incl. "only shared")."""
+            service_percent: Decimal | int | float = 0, round_to: int = 1, people_count: int | None = None) -> Split:
+    """claims: item_id -> {user_id: portions}. participants: everyone who joined (incl. "only shared").
+    people_count: how many ate in total, if the payer said so; None = split shared among those who joined."""
     k = 1 + Fraction(Decimal(str(service_percent))) / 100
     people = set(participants) | {u for c in claims.values() for u, n in c.items() if n > 0}
     sub: dict[int, Fraction] = {u: Fraction(0) for u in people}
@@ -72,8 +79,12 @@ def compute(items: list[Item], claims: dict[int, dict[int, int]], participants: 
             res.unclaimed.append((it, left, it.unit_price * left * k))
     if shared_total:
         if people:
+            ways = max(people_count or 0, len(people))  # more joined than announced: split among all of them
             for u in people:
-                sub[u] += shared_total / len(people)
+                sub[u] += shared_total / ways
+            if ways > len(people):
+                left = ways - len(people)
+                res.unclaimed.append((SHARED_LEFT, left, shared_total * left / ways * k))
         else:
             for it in items:
                 if it.shared:

@@ -93,3 +93,33 @@ def test_payer_portions_must_fit_the_dish(me):
     with pytest.raises(BillError) as e:
         parse(json.dumps({"items": [{"name": "Плов", "price": 45000, "qty": 3, "me": me}]}))
     assert any("me" in p for p in e.value.problems)
+
+
+def test_people_count_fixes_shared_share_before_everyone_joins():
+    # 3 people ate, only Ali has picked so far: his shared part is already 1/3 and will not change.
+    s = compute(MENU, {1: {ALI: 1}}, {ALI}, 0, 1, people_count=3)
+    assert s.amounts[ALI] == 45000 + 20000 // 3 + 1  # 51 666.67 rounded up
+    left = {it.id: (n, c) for it, n, c in s.unclaimed}
+    assert left[0][0] == 2 and math.ceil(left[0][1]) == math.ceil(20000 * 2 / 3)
+    later = compute(MENU, {1: {ALI: 1, VALI: 2}, 2: {SAMI: 1}}, {ALI, VALI, SAMI}, 0, 1, people_count=3)
+    assert later.amounts[ALI] == s.amounts[ALI]
+    assert 0 not in {it.id for it, _, _ in later.unclaimed}
+
+
+def test_more_people_than_announced_split_among_all():
+    s = compute([TEA], {}, {ALI, VALI, SAMI}, 0, 1, people_count=2)
+    assert s.amounts == {ALI: 4000, VALI: 4000, SAMI: 4000}
+    assert not s.unclaimed
+
+
+def test_without_people_count_nothing_changes():
+    assert compute(MENU, {1: {ALI: 1}}, {ALI}).amounts == compute(MENU, {1: {ALI: 1}}, {ALI}, people_count=None).amounts
+
+
+def test_people_in_json_is_validated():
+    base = '{"items": [{"name": "Плов", "price": 45000}], "people": %s}'
+    assert parse(base % 4).people == 4
+    assert parse('{"items": [{"name": "Плов", "price": 45000}]}').people is None
+    for bad in ("0", "51", "2.5", "true", '"3"'):
+        with pytest.raises(BillError):
+            parse(base % bad)

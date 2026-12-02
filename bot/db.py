@@ -53,8 +53,8 @@ class Repo:
     async def create_draft(self, payer: int, draft) -> int:
         async with self.pool.acquire() as c, c.transaction():
             bid = await c.fetchval(
-                "INSERT INTO bills (payer_id, title, service_percent, receipt_total) VALUES ($1, $2, $3, $4) RETURNING id",
-                payer, draft.title, draft.service_percent, draft.total)
+                "INSERT INTO bills (payer_id, title, service_percent, receipt_total, people) VALUES ($1, $2, $3, $4, $5) "
+                "RETURNING id", payer, draft.title, draft.service_percent, draft.total, draft.people)
             for i, it in enumerate(draft.items):
                 iid = await c.fetchval(
                     "INSERT INTO bill_items (bill_id, position, name, unit_price, qty, shared) VALUES ($1, $2, $3, $4, $5, $6) "
@@ -125,6 +125,12 @@ class Repo:
                 "INSERT INTO debts (bill_id, user_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
                 [(bid, u, a) for u, a in amounts.items()])
             await c.execute("UPDATE bills SET status = 'closed', closed_at = now() WHERE id = $1", bid)
+
+    async def create_debt(self, bid: int, uid: int, amount: int) -> bool:
+        """One person's debt while the bill is still open (bills with a known number of people). False if it exists."""
+        return await self.pool.fetchval(
+            "INSERT INTO debts (bill_id, user_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING TRUE",
+            bid, uid, amount) is not None
 
     async def debts(self, bid: int) -> list[asyncpg.Record]:
         return await self.pool.fetch(

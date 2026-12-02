@@ -9,5 +9,6 @@
     {"name": "Хлеб", "price": 4000, "qty": 2}
   ],
   "service_percent": 15,
-  "total": 221950
+  "total": 221950,
+  "people": 3
 }
