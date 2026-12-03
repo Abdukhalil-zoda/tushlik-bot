@@ -5,7 +5,7 @@ import logging
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineQuery, InlineQueryResultArticle, InlineQueryResultsButton, InputTextMessageContent, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from .. import ui
@@ -92,13 +92,48 @@ async def offer_pending_post(m: Message, ctx: Ctx):
     for c in (await ctx.repo.active_chats())[:30]:
         if await is_member(ctx.bot, c["id"], uid):
             b.button(text=c["title"][:40] or str(c["id"]), callback_data=ui.Post(bill=bill["id"], chat=c["id"]))
+    b.button(text="📤 Без группы — поделюсь сам", callback_data=ui.BillA(bill=bill["id"], a="nogroup"))
     b.adjust(1)
-    kb = b.as_markup()
-    if not kb.inline_keyboard:
-        await m.answer(f"Добавь меня в вашу группу (@{ctx.username}), потом пришли JSON ещё раз "
-                       "или нажми /menu → 📋 Мои счета.")
+    await m.answer("Куда отправить счёт? Можно в группу, а можно без группы: тогда ты сам скинешь его ребятам "
+                   f"в личку через @{ctx.username}.", reply_markup=b.as_markup())
+
+
+@router.callback_query(ui.BillA.filter(F.a == "nogroup"))
+async def nogroup(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
+    bid = callback_data.bill
+    if not await ctx.repo.publish_nogroup(bid, cb.from_user.id):
+        await cb.answer("Этот счёт уже опубликован или отменён.", show_alert=True)
         return
-    await m.answer("В какую группу отправить счёт?", reply_markup=kb)
+    b = InlineKeyboardBuilder()
+    b.button(text="📤 Отправить в чат", switch_inline_query=f"b{bid}")
+    await cb.message.edit_text(
+        "✅ Счёт открыт без группы. Как поделиться:\n"
+        f"• нажми «📤 Отправить в чат» или в любом чате набери <code>@{ctx.username}</code> и выбери этот счёт;\n"
+        f"• или скинь ссылку: https://t.me/{ctx.username}?start=b{bid}\n\n"
+        "Каждый, кто откроет, отметит своё. Закрыть счёт: /menu → 📋 Мои счета.", reply_markup=b.as_markup())
+    await cb.answer()
+    await open_picker(cb.message, ctx, bid, uid=cb.from_user.id)
+
+
+@router.inline_query()
+async def inline_bills(q: InlineQuery, ctx: Ctx):
+    """@bot in any chat: the payer's open bills that are not in a group; picking one sends it with the "mark" link."""
+    text = (q.query or "").strip().lower()
+    results = []
+    for bill in await ctx.repo.open_unlinked(q.from_user.id):
+        if text and text != f"b{bill['id']}" and text not in bill["title"].lower():
+            continue
+        items = await ctx.repo.items(bill["id"])
+        total = bill_total(items, bill["service_percent"])
+        people = f", {bill['people']} чел." if bill["people"] else ""
+        msg = (f"🧾 <b>{ui.escape(bill['title'])}</b>\nИтого {ui.money(total, ctx.cfg)}{people}\n\n"
+               "Нажми кнопку, отметь, что ты ел, и я пришлю твою сумму и карту.")
+        results.append(InlineQueryResultArticle(
+            id=f"b{bill['id']}", title=bill["title"], description=f"Итого {ui.money(total, ctx.cfg)}{people}",
+            input_message_content=InputTextMessageContent(message_text=msg, parse_mode="HTML"),
+            reply_markup=ui.share_kb(bill["id"], ctx.username)))
+    button = None if results else InlineQueryResultsButton(text="Нет открытых счетов без группы", start_parameter="new")
+    await q.answer(results, cache_time=5, is_personal=True, button=button)
 
 
 # --- 2. publish to the group -------------------------------------------------------------
@@ -156,7 +191,7 @@ async def open_picker(m: Message, ctx: Ctx, bid: int, uid: int | None = None):
     if not bill or bill["status"] != "open":
         await m.answer("Этот счёт уже закрыт или отменён.")
         return
-    if not await is_member(ctx.bot, bill["chat_id"], uid):
+    if bill["chat_id"] and not await is_member(ctx.bot, bill["chat_id"], uid):
         await m.answer("Отмечать могут только участники группы, где опубликован счёт.")
         return
     if await locked(ctx, bill, uid):

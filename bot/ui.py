@@ -99,7 +99,8 @@ HELP = """<b>Как разделить счёт</b>
 • <code>total</code> — итог по чеку, необязательно: я сверю его со своим подсчётом.
 • <code>people</code> — сколько всего ело человек, включая тебя, необязательно. Тогда общее сразу делится на это число, \
 и каждый, кто отметился, сразу получает сумму и карту, не дожидаясь остальных.
-3. Выбери группу. Я опубликую счёт, и каждый отметит кнопками, что ел.
+3. Выбери группу — я опубликую счёт там. Или «Без группы»: в любом чате набери @бота, выбери счёт, \
+и каждый по кнопке отметит, что ел.
 4. Нажми «Закрыть счёт». Каждому придёт сумма и твоя карта. Кто скинул — отметь сам одной кнопкой «оплатил», \
 остальных можно пингануть.
 
@@ -198,6 +199,13 @@ def bill_text(cfg: Config, bill, payer, items: list[Item], claims: dict[int, dic
         un = ", ".join(f"{escape(it.name)}: {n} чел." if it.id == 0 else f"{escape(it.name)} ×{n}" for it, n, _ in split.unclaimed)
         lines.append(f"\nНе выбрано: {un} — {money(split.unclaimed_total, cfg)}")
     return "\n".join(lines)
+
+
+def share_kb(bill_id: int, bot_username: str) -> InlineKeyboardMarkup:
+    """For a bill shared outside a group (inline mode, a forwarded message): only the link that opens the picker."""
+    b = InlineKeyboardBuilder()
+    b.button(text="🍽 Отметить, что я ел", url=f"https://t.me/{bot_username}?start=b{bill_id}")
+    return b.as_markup()
 
 
 def bill_kb(bill, bot_username: str) -> InlineKeyboardMarkup | None:

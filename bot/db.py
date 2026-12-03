@@ -85,6 +85,18 @@ class Repo:
         await self.pool.execute(
             "UPDATE bills SET chat_id = $2, group_message_id = $3, status = 'open' WHERE id = $1", bid, chat_id, message_id)
 
+    async def publish_nogroup(self, bid: int, payer: int) -> bool:
+        """Open a draft without a group: the payer shares it through inline mode or a link."""
+        r = await self.pool.execute(
+            "UPDATE bills SET status = 'open' WHERE id = $1 AND payer_id = $2 AND status = 'draft'", bid, payer)
+        return r.endswith(" 1")
+
+    async def open_unlinked(self, payer: int, limit: int = 20) -> list[asyncpg.Record]:
+        """The payer's open bills that are not posted in a group (what the inline query offers)."""
+        return await self.pool.fetch(
+            "SELECT * FROM bills WHERE payer_id = $1 AND status = 'open' AND chat_id IS NULL ORDER BY created_at DESC LIMIT $2",
+            payer, limit)
+
     async def set_status(self, bid: int, status: str) -> None:
         await self.pool.execute(
             "UPDATE bills SET status = $2, closed_at = CASE WHEN $2 = 'closed' THEN now() ELSE closed_at END WHERE id = $1",

@@ -85,3 +85,11 @@ def test_kick_callback_fits_and_roundtrips():
     assert (back.bill, back.user, back.ok) == (2147483647, 9_999_999_999, 1)
     labels = [b.text for r in ui.payer_paid_kb(5, 7, 8).inline_keyboard for b in r]
     assert labels == ["✅ Оплатил", "❌ Не ел, убрать"]
+
+
+def test_share_kb_is_only_the_deep_link():
+    from bot import ui
+    kb = ui.share_kb(42, "EZ_calcbot")
+    buttons = [b for r in kb.inline_keyboard for b in r]
+    assert len(buttons) == 1 and buttons[0].url == "https://t.me/EZ_calcbot?start=b42"
+    assert len(ui.BillA(bill=2147483647, a="nogroup").pack().encode()) <= 64
