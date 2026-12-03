@@ -60,7 +60,23 @@ async def take_bill(m: Message, ctx: Ctx, text: str):
         lines.append(f"⚠️ В чеке написано {ui.money(draft.total, ctx.cfg)}, а у меня выходит {ui.money(total, ctx.cfg)}. "
                      "Проверь цены и количество. Если всё верно, просто публикуй.")
     await m.answer("\n".join(lines))
+    if draft.people is None:
+        await m.answer("Сколько человек было за столом, вместе с тобой? Тогда общее сразу поделю на всех, "
+                       "и каждый сможет скинуть, как только отметит своё.", reply_markup=ui.people_kb(bid))
+        return
     await offer_pending_post(m, ctx)
+
+
+@router.callback_query(ui.People.filter())
+async def people(cb: CallbackQuery, callback_data: ui.People, ctx: Ctx):
+    n = callback_data.n or None
+    if not await ctx.repo.set_people(callback_data.bill, cb.from_user.id, n):
+        await cb.answer("Этот счёт уже опубликован или отменён.", show_alert=True)
+        return
+    await cb.message.edit_text(f"👥 За столом: {n} чел." if n else
+                               "Ок, без числа людей: общее поделю, когда отметятся все.")
+    await cb.answer()
+    await offer_pending_post(cb.message, ctx)
 
 
 async def offer_pending_post(m: Message, ctx: Ctx):
@@ -209,7 +225,11 @@ async def picked(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
             # The bill says how many ate, so this amount will not change: send it now, no need to wait for the rest.
             if await ctx.repo.create_debt(bid, uid, s.amounts[uid]):
                 await cb.message.edit_text(f"✅ Записал. Твоя сумма: {ui.money(s.amounts[uid], ctx.cfg)}, она уже не изменится.")
-                await send_debt(ctx, await ctx.repo.debt_for(bid, uid), bill, await ctx.repo.user(bill["payer_id"]))
+                d = await ctx.repo.debt_for(bid, uid)
+                await send_debt(ctx, d, bill, await ctx.repo.user(bill["payer_id"]))
+                await dm(ctx, bill["payer_id"],
+                         f"🧾 {ui.who(d['user_id'], d['first_name'], d['username'])} отметился в «{ui.escape(bill['title'])}»: "
+                         f"{ui.money(d['amount'], ctx.cfg)}. Когда деньги придут, нажми кнопку.", ui.payer_paid_kb(d["id"]))
                 await refresh_group(ctx, bid)
             await cb.answer("Записал")
             return
@@ -248,10 +268,15 @@ async def close(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
         return
     n = await close_bill(ctx, bid)
     await cb.answer(f"Закрыл. Сумму получили {n} чел.")
+    lines = [f"✅ Счёт закрыт, суммы у {n} чел. Кто скинул — отметь сам кнопкой, ждать их «Я оплатил» не нужно:"]
+    b = InlineKeyboardBuilder()
+    await debts_for_payer(ctx, bid, lines, b)
+    b.adjust(1)
+    kb = b.as_markup() if b.as_markup().inline_keyboard else None
     if cb.message.chat.type == "private":
-        await cb.message.edit_text(f"✅ Счёт закрыт, отправил суммы {n} людям. Статус: /menu → 📋 Мои счета.")
+        await cb.message.edit_text("\n".join(lines), reply_markup=kb)
     else:
-        await dm(ctx, bill["payer_id"], f"✅ Счёт закрыт, отправил суммы {n} людям. Статус: /menu → 📋 Мои счета.")
+        await dm(ctx, bill["payer_id"], "\n".join(lines), kb)
 
 
 @router.callback_query(ui.BillA.filter(F.a == "cancel"))
@@ -290,6 +315,20 @@ async def list_bills(m: Message, ctx: Ctx, uid: int):
     await m.answer("📋 Твои счета (💳 — платил ты):", reply_markup=b.as_markup())
 
 
+async def debts_for_payer(ctx: Ctx, bid: int, lines: list[str], b: InlineKeyboardBuilder) -> None:
+    """The payer's list: who owes what, with one tap to mark a debt as paid (no need to wait for the debtor)."""
+    for d in await ctx.repo.debts(bid):
+        mark = ui.STATUS.get(d["status"], "⏳")
+        if d["status"] == "pending" and d["remind_at"]:
+            mark = "⏰"
+        lines.append(f"{mark} {ui.who(d['user_id'], d['first_name'], d['username'])} — {ui.money(d['amount'], ctx.cfg)}")
+        if d["status"] == "pending":
+            b.button(text=f"✅ {d['first_name'][:20]}: оплатил", callback_data=ui.DebtA(debt=d["id"], a="ok"))
+            b.button(text=f"🔔 Пингануть {d['first_name'][:20]}", callback_data=ui.DebtA(debt=d["id"], a="ping"))
+        elif d["status"] == "reported":
+            b.button(text=f"✅ {d['first_name'][:20]}: деньги пришли", callback_data=ui.DebtA(debt=d["id"], a="ok"))
+
+
 @router.callback_query(ui.BillA.filter(F.a == "view"))
 async def view(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
     bid, uid = callback_data.bill, cb.from_user.id
@@ -307,15 +346,7 @@ async def view(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
         if bill["status"] == "open":
             b.button(text="✅ Закрыть счёт", callback_data=ui.BillA(bill=bid, a="close"))
             b.button(text="🚫 Отменить", callback_data=ui.BillA(bill=bid, a="cancel"))
-        for d in await ctx.repo.debts(bid):
-            mark = ui.STATUS.get(d["status"], "⏳")
-            if d["status"] == "pending" and d["remind_at"]:
-                mark = "⏰"
-            lines.append(f"{mark} {ui.who(d['user_id'], d['first_name'], d['username'])} — {ui.money(d['amount'], ctx.cfg)}")
-            if d["status"] == "pending":
-                b.button(text=f"🔔 Пингануть {d['first_name'][:20]}", callback_data=ui.DebtA(debt=d["id"], a="ping"))
-            elif d["status"] == "reported":
-                b.button(text=f"✅ {d['first_name'][:20]}: деньги пришли", callback_data=ui.DebtA(debt=d["id"], a="ok"))
+        await debts_for_payer(ctx, bid, lines, b)
     else:
         d = await ctx.repo.debt_for(bid, uid)
         if d:

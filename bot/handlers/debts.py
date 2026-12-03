@@ -6,7 +6,7 @@ import datetime as dt
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from .. import ui
 from ..core import Ctx, dm, maybe_done, refresh_group, send_debt
@@ -96,6 +96,15 @@ async def report(ctx: Ctx, d, bill, receipt_msg: Message | None):
 # --- payer -----------------------------------------------------------------------------
 
 
+def without_debt(kb: InlineKeyboardMarkup | None, debt_id: int) -> InlineKeyboardMarkup | None:
+    """Drop this debt's buttons from a list keyboard and keep the others (the payer's list has one row per button)."""
+    if not kb:
+        return None
+    prefix = ui.DebtA(debt=debt_id, a="").pack()
+    rows = [r for r in kb.inline_keyboard if not any((x.callback_data or "").startswith(prefix) for x in r)]
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
 @router.callback_query(ui.DebtA.filter(F.a.in_({"ok", "no", "ping"})))
 async def payer(cb: CallbackQuery, callback_data: ui.DebtA, ctx: Ctx):
     d, bill = await load(cb, ctx, callback_data.debt)
@@ -114,7 +123,7 @@ async def payer(cb: CallbackQuery, callback_data: ui.DebtA, ctx: Ctx):
             await refresh_group(ctx, bill["id"])
             await maybe_done(ctx, bill["id"])
         await cb.answer("Подтвердил")
-        await cb.message.edit_reply_markup(reply_markup=None)
+        await cb.message.edit_reply_markup(reply_markup=without_debt(cb.message.reply_markup, d["id"]))
     elif a == "no":
         await ctx.repo.reject_debt(d["id"])
         await send_debt(ctx, await ctx.repo.debt(d["id"]), bill, await ctx.repo.user(bill["payer_id"]),

@@ -53,3 +53,25 @@ def test_pick_keyboard_has_three_buttons_per_dish():
     kb = ui.pick_kb(7, ITEMS, {1: 2})
     assert [b.text for b in kb.inline_keyboard[0]] == ["✅ Плов 2/3", "−", "+"]
     assert kb.inline_keyboard[-1][0].text == "✅ Готово"
+
+
+def test_people_keyboard_and_paid_button_fit_telegram_limits():
+    from bot import ui
+    kb = ui.people_kb(123456)
+    labels = [b.text for row in kb.inline_keyboard for b in row]
+    assert labels[0] == "2" and labels[-1] == "Пропустить"
+    for row in kb.inline_keyboard + ui.payer_paid_kb(987654).inline_keyboard:
+        for b in row:
+            assert len(b.callback_data.encode()) <= 64
+
+
+def test_without_debt_keeps_other_rows():
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    from bot import ui
+    from bot.handlers.debts import without_debt
+    rows = [[InlineKeyboardButton(text=t, callback_data=ui.DebtA(debt=d, a=a).pack())]
+            for d, a, t in [(5, "ok", "a"), (5, "ping", "b"), (51, "ok", "c")]]
+    left = without_debt(InlineKeyboardMarkup(inline_keyboard=rows), 5)
+    assert [r[0].text for r in left.inline_keyboard] == ["c"]
+    assert without_debt(None, 5) is None

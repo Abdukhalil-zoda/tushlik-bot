@@ -65,6 +65,11 @@ class Repo:
             await c.execute("INSERT INTO participants (bill_id, user_id) VALUES ($1, $2)", bid, payer)
         return bid
 
+    async def set_people(self, bid: int, payer: int, n: int | None) -> bool:
+        r = await self.pool.execute(
+            "UPDATE bills SET people = $3 WHERE id = $1 AND payer_id = $2 AND status = 'draft'", bid, payer, n)
+        return r.endswith(" 1")
+
     async def last_draft(self, uid: int) -> asyncpg.Record | None:
         return await self.pool.fetchrow(
             "SELECT * FROM bills WHERE payer_id = $1 AND status = 'draft' ORDER BY id DESC LIMIT 1", uid)

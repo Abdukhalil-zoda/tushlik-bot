@@ -34,6 +34,11 @@ class BillA(CallbackData, prefix="b"):
     a: str  # done | shared | close | close_ok | cancel | view | pick
 
 
+class People(CallbackData, prefix="h"):
+    bill: int
+    n: int  # how many ate, payer included; 0 = skip
+
+
 class DebtA(CallbackData, prefix="d"):
     debt: int
     a: str  # paid | receipt | later | l1 | l3 | lt | ok | no | ping
@@ -89,7 +94,8 @@ HELP = """<b>Как разделить счёт</b>
 • <code>people</code> — сколько всего ело человек, включая тебя, необязательно. Тогда общее сразу делится на это число, \
 и каждый, кто отметился, сразу получает сумму и карту, не дожидаясь остальных.
 3. Выбери группу. Я опубликую счёт, и каждый отметит кнопками, что ел.
-4. Нажми «Закрыть счёт». Каждому придёт сумма и твоя карта. Ты увидишь, кто уже скинул, и сможешь пингануть остальных.
+4. Нажми «Закрыть счёт». Каждому придёт сумма и твоя карта. Кто скинул — отметь сам одной кнопкой «оплатил», \
+остальных можно пингануть.
 
 Попроси Claude или ChatGPT: «сделай JSON по этому фото чека в формате tushlik-bot», и пришли результат сюда."""
 
@@ -233,6 +239,22 @@ def later_kb(debt_id: int) -> InlineKeyboardMarkup:
     b.button(text="через 3 часа", callback_data=DebtA(debt=debt_id, a="l3"))
     b.button(text="завтра в 10:00", callback_data=DebtA(debt=debt_id, a="lt"))
     b.adjust(3)
+    return b.as_markup()
+
+
+def people_kb(bill_id: int) -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    for n in range(2, 13):
+        b.button(text=str(n), callback_data=People(bill=bill_id, n=n))
+    b.button(text="Пропустить", callback_data=People(bill=bill_id, n=0))
+    b.adjust(6, 5, 1)
+    return b.as_markup()
+
+
+def payer_paid_kb(debt_id: int) -> InlineKeyboardMarkup:
+    """For the payer when the debtor has not reported yet: one tap marks the debt as paid."""
+    b = InlineKeyboardBuilder()
+    b.button(text="✅ Оплатил", callback_data=DebtA(debt=debt_id, a="ok"))
     return b.as_markup()
 
 
