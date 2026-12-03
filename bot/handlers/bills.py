@@ -10,7 +10,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from .. import ui
 from ..bill_schema import BillError, parse
-from ..core import Ctx, close_bill, dm, refresh_group, send_debt, split_of
+from ..core import Ctx, close_bill, dm, maybe_done, refresh_group, send_debt, split_of
 from ..split import bill_total
 
 log = logging.getLogger(__name__)
@@ -229,7 +229,8 @@ async def picked(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
                 await send_debt(ctx, d, bill, await ctx.repo.user(bill["payer_id"]))
                 await dm(ctx, bill["payer_id"],
                          f"🧾 {ui.who(d['user_id'], d['first_name'], d['username'])} отметился в «{ui.escape(bill['title'])}»: "
-                         f"{ui.money(d['amount'], ctx.cfg)}. Когда деньги придут, нажми кнопку.", ui.payer_paid_kb(d["id"]))
+                         f"{ui.money(d['amount'], ctx.cfg)}. Когда деньги придут, нажми кнопку.",
+                         ui.payer_paid_kb(d["id"], bid, d["user_id"]))
                 await refresh_group(ctx, bid)
             await cb.answer("Записал")
             return
@@ -325,8 +326,39 @@ async def debts_for_payer(ctx: Ctx, bid: int, lines: list[str], b: InlineKeyboar
         if d["status"] == "pending":
             b.button(text=f"✅ {d['first_name'][:20]}: оплатил", callback_data=ui.DebtA(debt=d["id"], a="ok"))
             b.button(text=f"🔔 Пингануть {d['first_name'][:20]}", callback_data=ui.DebtA(debt=d["id"], a="ping"))
+            b.button(text=f"❌ Убрать {d['first_name'][:20]}", callback_data=ui.Kick(bill=bid, user=d["user_id"]))
         elif d["status"] == "reported":
             b.button(text=f"✅ {d['first_name'][:20]}: деньги пришли", callback_data=ui.DebtA(debt=d["id"], a="ok"))
+
+
+@router.callback_query(ui.Kick.filter())
+async def kick(cb: CallbackQuery, callback_data: ui.Kick, ctx: Ctx):
+    """The payer removes someone who pressed by mistake (works for any open or unpaid bill, old ones included)."""
+    bid, uid = callback_data.bill, callback_data.user
+    bill = await ctx.repo.bill(bid)
+    if not bill or bill["payer_id"] != cb.from_user.id:
+        await cb.answer("Убрать человека может только тот, кто платил.", show_alert=True)
+        return
+    if bill["status"] not in ("open", "closed") or uid == bill["payer_id"]:
+        await cb.answer("Здесь убирать уже некого.", show_alert=True)
+        return
+    who = await ctx.repo.user(uid)
+    name = ui.who(uid, who["first_name"], who["username"]) if who else str(uid)
+    if not callback_data.ok:
+        b = InlineKeyboardBuilder()
+        b.button(text="Да, убрать", callback_data=ui.Kick(bill=bid, user=uid, ok=1))
+        await cb.message.answer(f"Убрать {name} из «{ui.escape(bill['title'])}»? Его блюда станут невыбранными, "
+                                "общее пересчитается на остальных, неоплаченный долг удалится.", reply_markup=b.as_markup())
+        await cb.answer()
+        return
+    if not await ctx.repo.kick(bid, uid):
+        await cb.answer("Его уже нет в этом счёте.", show_alert=True)
+        return
+    await cb.message.edit_text(f"✅ Убрал {name} из «{ui.escape(bill['title'])}».")
+    await cb.answer("Убрал")
+    await dm(ctx, uid, f"Платящий убрал тебя из счёта «{ui.escape(bill['title'])}». Если это ошибка, напиши ему.")
+    await refresh_group(ctx, bid)
+    await maybe_done(ctx, bid)
 
 
 @router.callback_query(ui.BillA.filter(F.a == "view"))
@@ -346,6 +378,14 @@ async def view(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
         if bill["status"] == "open":
             b.button(text="✅ Закрыть счёт", callback_data=ui.BillA(bill=bid, a="close"))
             b.button(text="🚫 Отменить", callback_data=ui.BillA(bill=bid, a="cancel"))
+            _, _, _, people, s = await split_of(ctx, bid)
+            others = [u for u in people if u != uid]
+            if others:
+                lines.append("\nОтметились (кого нажал по ошибке — убери):")
+            for u in others:
+                fn, un = people[u]
+                lines.append(f"• {ui.who(u, fn, un)} — {ui.money(s.amounts.get(u, 0), ctx.cfg)}")
+                b.button(text=f"❌ Убрать {(fn or un or str(u))[:20]}", callback_data=ui.Kick(bill=bid, user=u))
         await debts_for_payer(ctx, bid, lines, b)
     else:
         d = await ctx.repo.debt_for(bid, uid)

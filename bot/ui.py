@@ -39,6 +39,12 @@ class People(CallbackData, prefix="h"):
     n: int  # how many ate, payer included; 0 = skip
 
 
+class Kick(CallbackData, prefix="x"):
+    bill: int
+    user: int
+    ok: int = 0  # 0 = ask to confirm, 1 = remove
+
+
 class DebtA(CallbackData, prefix="d"):
     debt: int
     a: str  # paid | receipt | later | l1 | l3 | lt | ok | no | ping
@@ -251,10 +257,12 @@ def people_kb(bill_id: int) -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
-def payer_paid_kb(debt_id: int) -> InlineKeyboardMarkup:
-    """For the payer when the debtor has not reported yet: one tap marks the debt as paid."""
+def payer_paid_kb(debt_id: int, bill_id: int | None = None, user_id: int | None = None) -> InlineKeyboardMarkup:
+    """For the payer when the debtor has not reported yet: one tap marks the debt as paid (or removes a mistaken join)."""
     b = InlineKeyboardBuilder()
     b.button(text="✅ Оплатил", callback_data=DebtA(debt=debt_id, a="ok"))
+    if bill_id and user_id:
+        b.button(text="❌ Не ел, убрать", callback_data=Kick(bill=bill_id, user=user_id))
     return b.as_markup()
 
 

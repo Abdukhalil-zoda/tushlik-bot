@@ -104,6 +104,15 @@ class Repo:
     async def leave(self, bid: int, uid: int) -> None:
         await self.pool.execute("DELETE FROM participants WHERE bill_id = $1 AND user_id = $2", bid, uid)
 
+    async def kick(self, bid: int, uid: int) -> bool:
+        """Payer removes someone who joined by mistake: their picks, their place in the shared split and any unpaid debt."""
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute("DELETE FROM claims WHERE user_id = $2 AND item_id IN (SELECT id FROM bill_items WHERE bill_id = $1)",
+                            bid, uid)
+            left = await c.execute("DELETE FROM participants WHERE bill_id = $1 AND user_id = $2", bid, uid)
+            gone = await c.execute("DELETE FROM debts WHERE bill_id = $1 AND user_id = $2 AND status <> 'confirmed'", bid, uid)
+        return not (left.endswith(" 0") and gone.endswith(" 0"))
+
     async def participants(self, bid: int) -> list[asyncpg.Record]:
         return await self.pool.fetch(
             """SELECT u.* FROM participants p JOIN users u ON u.id = p.user_id

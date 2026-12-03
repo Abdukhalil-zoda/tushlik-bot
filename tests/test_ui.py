@@ -75,3 +75,13 @@ def test_without_debt_keeps_other_rows():
     left = without_debt(InlineKeyboardMarkup(inline_keyboard=rows), 5)
     assert [r[0].text for r in left.inline_keyboard] == ["c"]
     assert without_debt(None, 5) is None
+
+
+def test_kick_callback_fits_and_roundtrips():
+    from bot import ui
+    data = ui.Kick(bill=2147483647, user=9_999_999_999, ok=1).pack()
+    assert len(data.encode()) <= 64
+    back = ui.Kick.unpack(data)
+    assert (back.bill, back.user, back.ok) == (2147483647, 9_999_999_999, 1)
+    labels = [b.text for r in ui.payer_paid_kb(5, 7, 8).inline_keyboard for b in r]
+    assert labels == ["✅ Оплатил", "❌ Не ел, убрать"]
