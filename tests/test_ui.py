@@ -93,3 +93,12 @@ def test_share_kb_is_only_the_deep_link():
     buttons = [b for r in kb.inline_keyboard for b in r]
     assert len(buttons) == 1 and buttons[0].url == "https://t.me/EZ_calcbot?start=b42"
     assert len(ui.BillA(bill=2147483647, a="nogroup").pack().encode()) <= 64
+
+
+def test_owner_donation_buttons_round_trip():
+    from bot import ui
+    for row in ui.owner_don_kb(3).inline_keyboard:
+        for b in row:
+            d = ui.Don.unpack(b.callback_data)
+            assert d.id == 3 and d.a in {"ok", "no"}
+    assert ui.Don.unpack(ui.Don(a="kind", kind="server").pack()).kind == "server"

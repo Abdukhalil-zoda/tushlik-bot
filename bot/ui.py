@@ -52,7 +52,7 @@ class DebtA(CallbackData, prefix="d"):
 
 class Don(CallbackData, prefix="n"):
     a: str  # kind | sent | receipt | cancel | ok | no
-    kind: str = ""
+    kind: str | None = None  # an empty str packs to "" and unpacks as None, so "" would fail to parse
     id: int = 0
 
 
