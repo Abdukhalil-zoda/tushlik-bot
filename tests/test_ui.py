@@ -102,3 +102,9 @@ def test_owner_donation_buttons_round_trip():
             d = ui.Don.unpack(b.callback_data)
             assert d.id == 3 and d.a in {"ok", "no"}
     assert ui.Don.unpack(ui.Don(a="kind", kind="server").pack()).kind == "server"
+
+
+def test_top_kb_starts_with_all_time_and_has_week():
+    from bot import ui
+    periods = [ui.Top.unpack(b.callback_data).period for r in ui.top_kb().inline_keyboard for b in r]
+    assert periods == ["all", "week", "month", "prev"]

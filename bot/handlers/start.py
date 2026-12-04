@@ -121,7 +121,7 @@ async def menu_cb(cb: CallbackQuery, callback_data: ui.Menu, ctx: Ctx, state: FS
         await m.answer(await server_status(ctx) + "\n\nВыбери, на что:", reply_markup=ui.donate_kb())
     elif a == "top":
         from .donations import show_top
-        await show_top(m, ctx, "month")
+        await show_top(m, ctx, "all")
     elif a == "server":
         await m.answer(await server_status(ctx), reply_markup=ui.donate_kb())
     elif a == "about":

@@ -232,7 +232,7 @@ class Repo:
             """SELECT u.id, u.first_name, u.username,
                       SUM(d.amount) FILTER (WHERE d.kind = 'server')::bigint AS server,
                       SUM(d.amount) FILTER (WHERE d.kind = 'coffee')::bigint AS coffee,
-                      SUM(d.amount)::bigint AS total
+                      SUM(d.amount)::bigint AS total, COUNT(*) AS n, MIN(d.created_at) AS paid_at
                FROM donations d JOIN users u ON u.id = d.user_id
                WHERE d.status = 'confirmed' AND ($1::timestamptz IS NULL OR d.decided_at >= $1)
                  AND ($2::timestamptz IS NULL OR d.decided_at < $2)

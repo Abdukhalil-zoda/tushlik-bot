@@ -57,7 +57,7 @@ class Don(CallbackData, prefix="n"):
 
 
 class Top(CallbackData, prefix="t"):
-    period: str  # month | prev | all
+    period: str  # all | week | month | prev
 
 
 # --- formatting --------------------------------------------------------------
@@ -322,9 +322,11 @@ def owner_don_kb(don_id: int) -> InlineKeyboardMarkup:
 
 def top_kb() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(text="Этот месяц", callback_data=Top(period="month"))
-    b.button(text="Прошлый", callback_data=Top(period="prev"))
     b.button(text="За всё время", callback_data=Top(period="all"))
+    b.button(text="Неделя", callback_data=Top(period="week"))
+    b.button(text="Этот месяц", callback_data=Top(period="month"))
+    b.button(text="Прошлый месяц", callback_data=Top(period="prev"))
+    b.adjust(2)
     return b.as_markup()
 
 

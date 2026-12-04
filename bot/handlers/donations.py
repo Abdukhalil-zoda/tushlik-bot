@@ -27,7 +27,7 @@ async def donate_cmd(m: Message, ctx: Ctx):
 
 @router.message(F.chat.type == "private", F.text.regexp(r"^/top"))
 async def top_cmd(m: Message, ctx: Ctx):
-    await show_top(m, ctx, "month")
+    await show_top(m, ctx, "all")
 
 
 @router.callback_query(ui.Don.filter(F.a == "kind"))
@@ -127,12 +127,19 @@ async def show_top(m: Message, ctx: Ctx, period: str, edit: bool = False):
     if period == "all":
         start = end = None
         title = "за всё время"
+    elif period == "week":
+        monday = today - dt.timedelta(days=today.weekday())
+        start = dt.datetime.combine(monday, dt.time(), ctx.cfg.tz)
+        end = start + dt.timedelta(days=7)
+        title = f"неделя {monday:%d.%m}–{monday + dt.timedelta(days=6):%d.%m}"
     else:
         day = today if period == "month" else today.replace(day=1) - dt.timedelta(days=1)
         start, end = month_bounds(day, ctx.cfg.tz)
         title = f"{day:%m.%Y}"
     rows = await ctx.repo.leaderboard(start, end)
-    covered = await ctx.repo.covers(start.date() if start else None, end.date() if end else None)
+    # the owner's cover is recorded per month, so a week has none to show
+    covered = 0 if period == "week" else await ctx.repo.covers(start.date() if start else None,
+                                                               end.date() if end else None)
     lines = [f"🏆 <b>Лидерборд донатов, {title}</b>"]
     medals = ["🥇", "🥈", "🥉"]
     for i, r in enumerate(rows):
@@ -141,8 +148,10 @@ async def show_top(m: Message, ctx: Ctx, period: str, edit: bool = False):
             parts.append(f"🖥 {ui.money(r['server'], ctx.cfg)}")
         if r["coffee"]:
             parts.append(f"☕ {ui.money(r['coffee'], ctx.cfg)}")
+        # one donation: show when it was paid; with several a single date would mislead
+        when = f" · {r['paid_at'].astimezone(ctx.cfg.tz):%d.%m}" if r["n"] == 1 else ""
         lines.append(f"{medals[i] if i < 3 else f'{i + 1}.'} {ui.escape(r['first_name'] or r['username'] or '')} — "
-                     f"{ui.money(r['total'], ctx.cfg)} ({', '.join(parts)})")
+                     f"{ui.money(r['total'], ctx.cfg)} ({', '.join(parts)})" + when)
     if not rows:
         lines.append("Пока никого. Стань первым: /donate")
     if covered:
