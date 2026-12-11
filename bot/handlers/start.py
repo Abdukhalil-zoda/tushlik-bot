@@ -113,6 +113,10 @@ async def menu_cb(cb: CallbackQuery, callback_data: ui.Menu, ctx: Ctx, state: FS
         await m.answer(ui.home_text(), reply_markup=ui.home_kb())
     elif a == "help":
         await m.answer(ui.HELP.format(example=ui.escape(ui.EXAMPLE)))
+    elif a == "prompt":
+        await m.answer("Нажми на текст ниже — он скопируется. Отправь его в Claude или ChatGPT вместе с фото чека, "
+                       "допиши в конце, что ел ты и сколько вас было, а готовый JSON пришли мне.")
+        await m.answer(f"<pre>{ui.escape(ui.AI_PROMPT)}</pre>")
     elif a == "card":
         await ask_card(m, ctx, state)
     elif a == "bills":

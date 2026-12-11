@@ -57,8 +57,9 @@ class Repo:
                 "RETURNING id", payer, draft.title, draft.service_percent, draft.total, draft.people)
             for i, it in enumerate(draft.items):
                 iid = await c.fetchval(
-                    "INSERT INTO bill_items (bill_id, position, name, unit_price, qty, shared) VALUES ($1, $2, $3, $4, $5, $6) "
-                    "RETURNING id", bid, i, it.name, it.unit_price, it.qty, it.shared)
+                    "INSERT INTO bill_items (bill_id, position, name, unit_price, qty, shared, no_service) "
+                    "VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id", bid, i, it.name, it.unit_price, it.qty, it.shared,
+                    it.no_service)
                 if it.me:
                     await c.execute("INSERT INTO claims (item_id, user_id, units) VALUES ($1, $2, $3)", iid, payer, it.me)
             # The payer was at the lunch too: always a participant, so he also pays his part of the shared things.
@@ -79,7 +80,7 @@ class Repo:
 
     async def items(self, bid: int) -> list[Item]:
         rows = await self.pool.fetch("SELECT * FROM bill_items WHERE bill_id = $1 ORDER BY position", bid)
-        return [Item(r["id"], r["name"], r["unit_price"], r["qty"], r["shared"]) for r in rows]
+        return [Item(r["id"], r["name"], r["unit_price"], r["qty"], r["shared"], r["no_service"]) for r in rows]
 
     async def publish(self, bid: int, chat_id: int, message_id: int) -> None:
         await self.pool.execute(

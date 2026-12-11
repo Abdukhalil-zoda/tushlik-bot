@@ -9,13 +9,13 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from .config import Config
-from .split import Item, Split
+from .split import Item, Split, bill_total
 
 # --- callback data (max 64 bytes each) ---------------------------------------
 
 
 class Menu(CallbackData, prefix="m"):
-    a: str  # home | help | bills | card | donate | top | server | about
+    a: str  # home | help | prompt | bills | card | donate | top | server | about
 
 
 class Post(CallbackData, prefix="p"):
@@ -96,6 +96,7 @@ HELP = """<b>Как разделить счёт</b>
 • <code>me</code> — сколько порций этого блюда ел ты сам (необязательно): отмечу за тобой сразу. Остальные отметят себя сами.
 • <code>shared</code> — общее (чай, хлеб): делится поровну на всех участников, включая тебя.
 • <code>service_percent</code> — обслуживание в процентах, добавляется к доле каждого.
+• <code>no_service</code>: <code>true</code> у позиции — на неё обслуживание не начисляется (такси, доставка, вода из магазина).
 • <code>total</code> — итог по чеку, необязательно: я сверю его со своим подсчётом.
 • <code>people</code> — сколько всего ело человек, включая тебя, необязательно. Тогда общее сразу делится на это число, \
 и каждый, кто отметился, сразу получает сумму и карту, не дожидаясь остальных.
@@ -104,7 +105,7 @@ HELP = """<b>Как разделить счёт</b>
 4. Нажми «Закрыть счёт». Каждому придёт сумма и твоя карта. Кто скинул — отметь сам одной кнопкой «оплатил», \
 остальных можно пингануть.
 
-Попроси Claude или ChatGPT: «сделай JSON по этому фото чека в формате tushlik-bot», и пришли результат сюда."""
+Проще всего через ИИ: /menu → «🤖 Промпт для ИИ», скопируй промпт и отправь его в Claude или ChatGPT вместе с фото чека."""
 
 EXAMPLE = """{
   "title": "Обед в Рохат",
@@ -114,24 +115,49 @@ EXAMPLE = """{
   ],
   "shared": [
     {"name": "Чай", "price": 12000},
-    {"name": "Хлеб", "price": 4000, "qty": 2}
+    {"name": "Хлеб", "price": 4000, "qty": 2},
+    {"name": "Такси", "price": 30000, "no_service": true}
   ],
   "service_percent": 15,
-  "total": 221950,
+  "total": 251950,
   "people": 3
 }"""
+
+
+AI_PROMPT = """Ты помогаешь разделить счёт за обед. По фото чека составь JSON строго в таком формате и выведи только JSON, без пояснений:
+
+{
+  "title": "Название заведения и дата",
+  "items": [{"name": "Блюдо", "price": 45000, "qty": 2, "me": 1}],
+  "shared": [{"name": "Чай", "price": 12000}],
+  "service_percent": 15,
+  "total": 0,
+  "people": 0
+}
+
+Правила:
+- price — цена ОДНОЙ порции целым числом, без пробелов; qty — количество по чеку (если 1, можно не писать).
+- items — блюда, которые ели отдельные люди; shared — общее на всех: чай, хлеб, салаты, закуски.
+- me — сколько порций этого блюда ел я сам (из моих слов ниже); если не сказано, не пиши.
+- service_percent — процент обслуживания из чека (часто 10–15); если его нет, 0.
+- Если на позицию обслуживание не начисляется (такси, доставка, вода из магазина), добавь ей "no_service": true.
+- total — итог к оплате по чеку; people — сколько человек ело, если я сказал.
+- Ничего не придумывай: только то, что есть на фото и в моих словах.
+
+Что ел я и сколько нас было: """
 
 
 def home_kb() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     b.button(text="🧾 Как разделить счёт", callback_data=Menu(a="help"))
+    b.button(text="🤖 Промпт для ИИ", callback_data=Menu(a="prompt"))
     b.button(text="📋 Мои счета", callback_data=Menu(a="bills"))
     b.button(text="💳 Моя карта", callback_data=Menu(a="card"))
     b.button(text="💛 Поддержать", callback_data=Menu(a="donate"))
     b.button(text="🏆 Лидерборд", callback_data=Menu(a="top"))
     b.button(text="🖥 Сервер", callback_data=Menu(a="server"))
     b.button(text="ℹ️ Open source", callback_data=Menu(a="about"))
-    b.adjust(1, 2, 2, 2)
+    b.adjust(2, 2, 2, 2)
     return b.as_markup()
 
 
@@ -152,8 +178,7 @@ def bill_text(cfg: Config, bill, payer, items: list[Item], claims: dict[int, dic
 
     lines = [f"🧾 <b>{escape(bill['title'])}</b>", f"Платил: {who(payer['id'], payer['first_name'], payer['username'])}"]
     svc = bill["service_percent"]
-    total = sum(it.cost for it in items)
-    with_svc = total * (1 + float(svc) / 100)
+    with_svc = bill_total(items, svc)
     lines.append(f"Сумма: {money(with_svc, cfg)}" + (f" (с обслуживанием {svc:g}%)" if svc else ""))
     dishes = [it for it in items if not it.shared]
     if dishes:
@@ -162,11 +187,13 @@ def bill_text(cfg: Config, bill, payer, items: list[Item], claims: dict[int, dic
             qty = f" × {it.qty}" if it.qty > 1 else ""
             c = claims.get(it.id, {})
             picked = ", ".join(f"{name(u)}" + (f" {n}" if n > 1 or it.qty > 1 else "") for u, n in c.items()) or "никто"
-            lines.append(f"• {escape(it.name)} — {money(it.unit_price, cfg)}{qty} · {picked}")
+            nosvc = " (без %)" if svc and it.no_service else ""
+            lines.append(f"• {escape(it.name)} — {money(it.unit_price, cfg)}{qty}{nosvc} · {picked}")
     shared = [it for it in items if it.shared]
     if shared:
         lines.append("\n<b>Общее</b> (делится на всех)")
-        lines.append(", ".join(f"{escape(it.name)} {money(it.cost, cfg)}" for it in shared))
+        lines.append(", ".join(f"{escape(it.name)} {money(it.cost, cfg)}" + (" (без %)" if svc and it.no_service else "")
+                               for it in shared))
 
     status = bill["status"]
     if status == "open":

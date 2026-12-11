@@ -24,6 +24,7 @@ class DraftItem:
     qty: int
     shared: bool
     me: int = 0  # portions the payer ate himself (dishes only)
+    no_service: bool = False  # the service percent does not apply
 
 
 @dataclass
@@ -77,8 +78,12 @@ def _items(raw, shared: bool, key: str, problems: list[str]) -> list[DraftItem]:
         elif not isinstance(me, int) or isinstance(me, bool) or not 0 <= me <= qty:
             problems.append(f"{where}: me — сколько порций ел ты сам, целое от 0 до {qty}")
             continue
+        no_service = r.get("no_service", False)
+        if not isinstance(no_service, bool):
+            problems.append(f"{where}: no_service — true или false")
+            continue
         if price is not None:
-            out.append(DraftItem(name, price, qty, shared, me))
+            out.append(DraftItem(name, price, qty, shared, me, no_service))
     return out
 
 

@@ -123,3 +123,39 @@ def test_people_in_json_is_validated():
     for bad in ("0", "51", "2.5", "true", '"3"'):
         with pytest.raises(BillError):
             parse(base % bad)
+
+
+def test_no_service_items_skip_the_service_percent():
+    from bot.split import Item, bill_total, compute
+    items = [Item(1, "Плов", 100_000), Item(2, "Такси", 30_000, shared=True, no_service=True),
+             Item(3, "Чай", 10_000, shared=True)]
+    s = compute(items, {1: {7: 1}}, {7, 8}, service_percent=10)
+    # 7: 100000*1.1 + 30000/2 + 10000*1.1/2 = 130500; 8: 15000 + 5500 = 20500
+    assert s.amounts == {7: 130_500, 8: 20_500}
+    assert bill_total(items, 10) == 151_000
+
+
+def test_no_service_unclaimed_and_parse():
+    from bot.bill_schema import BillError, parse
+    from bot.split import Item, compute
+    s = compute([Item(1, "Вода", 5_000, qty=2, no_service=True)], {}, set(), service_percent=15)
+    assert s.unclaimed_total == 10_000
+    d = parse('{"items":[{"name":"Такси","price":30000,"no_service":true}],"service_percent":10}')
+    assert d.items[0].no_service is True
+    try:
+        parse('{"items":[{"name":"x","price":1,"no_service":"yes"}]}')
+    except BillError as e:
+        assert "no_service" in str(e)
+    else:
+        raise AssertionError("no_service must be a boolean")
+
+
+def test_example_and_prompt_are_valid():
+    import json
+
+    from bot import ui
+    from bot.bill_schema import parse
+    d = parse(ui.EXAMPLE)
+    assert any(it.no_service for it in d.items)
+    start = ui.AI_PROMPT.index("{")
+    json.loads(ui.AI_PROMPT[start:ui.AI_PROMPT.index("\n}", start) + 2])
