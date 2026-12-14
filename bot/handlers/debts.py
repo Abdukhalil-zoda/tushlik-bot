@@ -30,7 +30,7 @@ async def load(cb: CallbackQuery, ctx: Ctx, debt_id: int):
 # --- debtor --------------------------------------------------------------------------
 
 
-@router.callback_query(ui.DebtA.filter(F.a.in_({"paid", "receipt", "later", "l1", "l3", "lt"})))
+@router.callback_query(ui.DebtA.filter(F.a.in_({"paid", "receipt", "later", "back", "l1", "l3", "lt"})))
 async def debtor(cb: CallbackQuery, callback_data: ui.DebtA, ctx: Ctx, state: FSMContext):
     d, bill = await load(cb, ctx, callback_data.debt)
     if not d:
@@ -52,11 +52,15 @@ async def debtor(cb: CallbackQuery, callback_data: ui.DebtA, ctx: Ctx, state: FS
         await cb.message.answer("👍 Передал платившему, ждём его подтверждения.")
     elif a == "later":
         await cb.message.edit_reply_markup(reply_markup=ui.later_kb(d["id"]))
+    elif a == "back":
+        await cb.message.edit_reply_markup(reply_markup=ui.debt_kb(d["id"]))
     else:
         until = ui.later_until(a, ctx.cfg.tz)
         await ctx.repo.postpone(d["id"], until)
-        await cb.message.edit_reply_markup(reply_markup=None)
-        await cb.message.answer(f"⏰ Напомню {until:%d.%m в %H:%M}.")
+        # Keep the pay buttons: someone who postponed by mistake (or paid meanwhile) must still be able to report it.
+        await cb.message.edit_reply_markup(reply_markup=ui.debt_kb(d["id"]))
+        await cb.message.answer(f"⏰ Напомню {until:%d.%m в %H:%M}. Если уже скинул — жми «✅ Я оплатил» "
+                                "или «📎 Отправить чек» выше, напоминание отменится.")
         await dm(ctx, bill["payer_id"], f"⏰ {ui.who(d['user_id'], d['first_name'], d['username'])} отложил оплату "
                                         f"{ui.money(d['amount'], ctx.cfg)} за «{ui.escape(bill['title'])}» до {until:%d.%m %H:%M}.")
         await refresh_group(ctx, bill["id"])

@@ -47,7 +47,7 @@ class Kick(CallbackData, prefix="x"):
 
 class DebtA(CallbackData, prefix="d"):
     debt: int
-    a: str  # paid | receipt | later | l1 | l3 | lt | ok | no | ping
+    a: str  # paid | receipt | later | back | l1 | l3 | lt | ok | no | ping
 
 
 class Don(CallbackData, prefix="n"):
@@ -279,7 +279,8 @@ def later_kb(debt_id: int) -> InlineKeyboardMarkup:
     b.button(text="через 1 час", callback_data=DebtA(debt=debt_id, a="l1"))
     b.button(text="через 3 часа", callback_data=DebtA(debt=debt_id, a="l3"))
     b.button(text="завтра в 10:00", callback_data=DebtA(debt=debt_id, a="lt"))
-    b.adjust(3)
+    b.button(text="↩️ Назад (я уже оплатил / передумал)", callback_data=DebtA(debt=debt_id, a="back"))
+    b.adjust(3, 1)
     return b.as_markup()
 
 
