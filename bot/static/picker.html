@@ -134,7 +134,9 @@ function fail(text) {
 }
 
 (function start() {
-  if (!tg || !tg.initData) return fail("Открой это окно кнопкой «🍽 Выбрать блюда» в чате с ботом.");
+  // Not initData: a window opened by a keyboard button (the only kind that may sendData) gets none.
+  // platform is "unknown" only outside Telegram, e.g. the link opened in a plain browser.
+  if (!tg || tg.platform === "unknown") return fail("Открой это окно кнопкой «🍽 Выбрать блюда» в чате с ботом.");
   tg.ready();
   tg.expand();
   try {
