@@ -21,6 +21,8 @@ class Config:
     server_tax_percent: Decimal
     usd_rate: int                 # 1 USD in `currency`, for the server goal
     tz: ZoneInfo
+    webapp_url: str = ""          # public HTTPS address of the Mini App; empty = picking only with buttons
+    webapp_port: int = 8080       # where the Mini App and its API listen inside the container
 
     @property
     def server_goal_usd(self) -> Decimal:
@@ -46,4 +48,6 @@ def load() -> Config:
         server_tax_percent=Decimal(e.get("SERVER_TAX_PERCENT", "12")),
         usd_rate=int(e.get("USD_RATE", "12800")),
         tz=ZoneInfo(e.get("TZ", "Asia/Tashkent")),
+        webapp_url=e.get("WEBAPP_URL", "").rstrip("/"),
+        webapp_port=int(e.get("WEBAPP_PORT", "8080")),
     )

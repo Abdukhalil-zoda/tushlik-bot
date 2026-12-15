@@ -1,31 +1,42 @@
 """Bill lifecycle: JSON in DM -> pick a group -> people pick dishes -> payer closes."""
 from __future__ import annotations
 
+import json
 import logging
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import CallbackQuery, InlineQuery, InlineQueryResultArticle, InlineQueryResultsButton, InputTextMessageContent, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineQuery,
+    InlineQueryResultArticle,
+    InlineQueryResultsButton,
+    InputTextMessageContent,
+    Message,
+    ReplyKeyboardRemove,
+)
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from .. import ui
 from ..bill_schema import BillError, parse
-from ..core import Ctx, close_bill, dm, maybe_done, refresh_group, send_debt, split_of
+from ..core import (
+    Ctx,
+    close_bill,
+    dm,
+    finish_picks,
+    is_member,
+    locked,
+    maybe_done,
+    picking_problem,
+    read_picks,
+    refresh_group,
+    split_of,
+)
 from ..split import bill_total
 
 log = logging.getLogger(__name__)
 router = Router()
-
-MEMBER = {"creator", "administrator", "member", "restricted"}
-
-
-async def is_member(bot: Bot, chat_id: int, uid: int) -> bool:
-    try:
-        cm = await bot.get_chat_member(chat_id, uid)
-    except TelegramBadRequest:
-        return False
-    return cm.status in MEMBER
-
+app_router = Router()  # included before the others: a form state (card, receipt) must not swallow the Mini App's answer
 
 # --- 1. JSON in DM ---------------------------------------------------------------------
 
@@ -162,14 +173,6 @@ async def post(cb: CallbackQuery, callback_data: ui.Post, ctx: Ctx):
 # --- 3. picking dishes in DM -------------------------------------------------------------
 
 
-async def locked(ctx: Ctx, bill, uid: int) -> bool:
-    """Bills with "people": after someone got their amount early, their picks are frozen (the amount is already sent)."""
-    return bool(bill["people"]) and uid != bill["payer_id"] and await ctx.repo.debt_for(bill["id"], uid) is not None
-
-
-LOCKED = "Твоя сумма уже отправлена. Если ошибся с блюдами, напиши тому, кто платил."
-
-
 async def picker_text(ctx: Ctx, bid: int, uid: int) -> tuple[str, dict[int, int]]:
     bill, items, claims, people, s = await split_of(ctx, bid)
     mine = {iid: c[uid] for iid, c in claims.items() if uid in c}
@@ -187,18 +190,20 @@ async def picker_text(ctx: Ctx, bid: int, uid: int) -> tuple[str, dict[int, int]
 
 async def open_picker(m: Message, ctx: Ctx, bid: int, uid: int | None = None):
     uid = uid or m.from_user.id
-    bill = await ctx.repo.bill(bid)
-    if not bill or bill["status"] != "open":
-        await m.answer("Этот счёт уже закрыт или отменён.")
-        return
-    if bill["chat_id"] and not await is_member(ctx.bot, bill["chat_id"], uid):
-        await m.answer("Отмечать могут только участники группы, где опубликован счёт.")
-        return
-    if await locked(ctx, bill, uid):
-        await m.answer(LOCKED + " Сумма и карта — в сообщении выше или в /menu → 📋 Мои счета.")
+    problem = await picking_problem(ctx, await ctx.repo.bill(bid), uid)
+    if problem:
+        await m.answer(problem + (" Сумма и карта — в сообщении выше или в /menu → 📋 Мои счета." if problem == ui.LOCKED else ""))
         return
     text, mine = await picker_text(ctx, bid, uid)
-    await m.answer(text, reply_markup=ui.pick_kb(bid, await ctx.repo.items(bid), mine))
+    items = await ctx.repo.items(bid)
+    if ctx.cfg.webapp_url:
+        bill = await ctx.repo.bill(bid)
+        joined = uid in {p["id"] for p in await ctx.repo.participants(bid)}
+        url = ui.picker_url(ctx.cfg.webapp_url, bill, items, mine, joined, ctx.cfg)
+        if url:
+            await m.answer(ui.app_text(bill["title"]), reply_markup=ui.app_kb(url))
+            return
+    await m.answer(text, reply_markup=ui.pick_kb(bid, items, mine))
 
 
 async def redraw_picker(cb: CallbackQuery, ctx: Ctx, bid: int):
@@ -218,7 +223,7 @@ async def pick(cb: CallbackQuery, callback_data: ui.Pick, ctx: Ctx):
         await cb.answer("Счёт уже закрыт.", show_alert=True)
         return
     if await locked(ctx, bill, uid):
-        await cb.answer(LOCKED, show_alert=True)
+        await cb.answer(ui.LOCKED, show_alert=True)
         return
     item = next((it for it in await ctx.repo.items(bid) if it.id == callback_data.item), None)
     if not item:
@@ -239,6 +244,32 @@ async def pick(cb: CallbackQuery, callback_data: ui.Pick, ctx: Ctx):
     await cb.answer()
 
 
+@app_router.message(F.chat.type == "private", F.web_app_data)
+async def from_app(m: Message, ctx: Ctx):
+    """The Mini App's answer (sendData): it comes as a normal Telegram update, from this user, so no extra check of who."""
+    uid = m.from_user.id
+    try:
+        data = json.loads(m.web_app_data.data)
+        bid = int(data["b"])
+    except (ValueError, TypeError, KeyError):
+        await m.answer(ui.APP_BROKEN, reply_markup=ReplyKeyboardRemove())
+        return
+    bill = await ctx.repo.bill(bid)
+    problem = await picking_problem(ctx, bill, uid)
+    if problem:
+        await m.answer(problem, reply_markup=ReplyKeyboardRemove())
+        return
+    try:
+        picks, joined = read_picks(data, await ctx.repo.items(bid))
+    except ValueError:
+        await m.answer(ui.APP_BROKEN, reply_markup=ReplyKeyboardRemove())
+        return
+    await ctx.repo.upsert_user(uid, m.from_user.username, m.from_user.first_name)
+    await ctx.repo.set_picks(bid, uid, picks, joined or uid == bill["payer_id"])
+    f = await finish_picks(ctx, bid, uid)
+    await m.answer(ui.finish_text(f.kind, f.amount, ctx.cfg), reply_markup=ReplyKeyboardRemove())
+
+
 @router.callback_query(ui.BillA.filter(F.a.in_({"done", "shared"})))
 async def picked(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
     bid, uid = callback_data.bill, cb.from_user.id
@@ -247,34 +278,17 @@ async def picked(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
         await cb.answer("Счёт уже закрыт.", show_alert=True)
         return
     if await locked(ctx, bill, uid):
-        await cb.answer(LOCKED, show_alert=True)
+        await cb.answer(ui.LOCKED, show_alert=True)
         return
     await ctx.repo.upsert_user(uid, cb.from_user.username, cb.from_user.first_name)
     if callback_data.a == "shared":
         await ctx.repo.join(bid, uid)
         await redraw_picker(cb, ctx, bid)
-    await refresh_group(ctx, bid)
     if callback_data.a == "done":
-        _, _, _, _, s = await split_of(ctx, bid)
-        if bill["people"] and uid != bill["payer_id"] and s.amounts.get(uid, 0) > 0:
-            # The bill says how many ate, so this amount will not change: send it now, no need to wait for the rest.
-            if await ctx.repo.create_debt(bid, uid, s.amounts[uid]):
-                await cb.message.edit_text(f"✅ Записал. Твоя сумма: {ui.money(s.amounts[uid], ctx.cfg)}, она уже не изменится.")
-                d = await ctx.repo.debt_for(bid, uid)
-                await send_debt(ctx, d, bill, await ctx.repo.user(bill["payer_id"]))
-                await dm(ctx, bill["payer_id"],
-                         f"🧾 {ui.who(d['user_id'], d['first_name'], d['username'])} отметился в «{ui.escape(bill['title'])}»: "
-                         f"{ui.money(d['amount'], ctx.cfg)}. Когда деньги придут, нажми кнопку.",
-                         ui.payer_paid_kb(d["id"], bid, d["user_id"]))
-                await refresh_group(ctx, bid)
-            await cb.answer("Записал")
-            return
-        if uid in s.amounts:
-            await cb.message.edit_text(
-                f"✅ Записал. Твоя доля сейчас {ui.money(s.amounts[uid], ctx.cfg)}. Когда платил закроет счёт, "
-                "я пришлю точную сумму и карту.")
-        else:
-            await cb.message.edit_text("Ты ничего не отметил. Если передумаешь, нажми кнопку в группе ещё раз.")
+        f = await finish_picks(ctx, bid, uid)
+        await cb.message.edit_text(ui.finish_text(f.kind, f.amount, ctx.cfg))
+    else:
+        await refresh_group(ctx, bid)
     await cb.answer("Записал")
 
 

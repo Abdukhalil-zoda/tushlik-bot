@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Что я ел</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #fff);
+    --bg2: var(--tg-theme-secondary-bg-color, #f2f2f7);
+    --text: var(--tg-theme-text-color, #111);
+    --hint: var(--tg-theme-hint-color, #8e8e93);
+    --accent: var(--tg-theme-button-color, #2a7de1);
+    --sep: color-mix(in srgb, var(--hint) 25%, transparent);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font: 16px/1.35 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg2); color: var(--text); padding: 12px 12px 72px; }
+  h1 { font-size: 20px; margin: 4px 4px 2px; }
+  .sub { color: var(--hint); font-size: 14px; margin: 0 4px 12px; }
+  .card { background: var(--bg); border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--sep); }
+  .row:first-child { border-top: 0; }
+  .row.on { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+  .name { flex: 1; min-width: 0; }
+  .name b { font-weight: 500; display: block; overflow-wrap: anywhere; }
+  .name small { color: var(--hint); font-size: 13px; }
+  .step { display: flex; align-items: center; gap: 4px; }
+  .step button { width: 36px; height: 36px; border-radius: 18px; border: 0; font-size: 20px; line-height: 1;
+                 background: var(--bg2); color: var(--accent); }
+  .step button:disabled { opacity: .35; }
+  .step .n { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .label { color: var(--hint); font-size: 13px; text-transform: uppercase; margin: 16px 16px 6px; }
+  .shared { padding: 10px 12px; color: var(--hint); font-size: 14px; }
+  label.only { display: flex; gap: 10px; align-items: center; padding: 12px; border-top: 1px solid var(--sep); }
+  label.only input { width: 20px; height: 20px; accent-color: var(--accent); }
+  .msg { background: var(--bg); border-radius: 12px; padding: 16px; margin-top: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1 id="title">Счёт</h1>
+<p class="sub" id="sub"></p>
+<div id="dishes" class="card" hidden></div>
+<div id="sharedBox" hidden>
+  <div class="label">Общее, делится на всех</div>
+  <div class="card"><div class="shared" id="shared"></div>
+    <label class="only" id="onlyBox" hidden><input type="checkbox" id="only"> Я ел только общее</label>
+  </div>
+</div>
+<div id="msg" class="msg" hidden></div>
+
+<script>
+"use strict";
+// No server calls: the bill comes inside the link (?d=), the answer goes back through Telegram (sendData).
+const tg = window.Telegram && Telegram.WebApp;
+const $ = id => document.getElementById(id);
+let bill = null, picks = {}, joined = false;
+
+function decode(s) {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4);
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function money(n) {
+  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " " + bill.c;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;  // textContent only: dish names come from the bill JSON
+  return e;
+}
+
+const dishes = () => bill.i.filter(it => !it[4]);
+const anyPicked = () => Object.values(picks).some(Boolean);
+
+function render() {
+  const box = $("dishes");
+  box.textContent = "";
+  for (const [id, name, price, qty, , noService] of dishes()) {
+    const n = picks[id] || 0;
+    const row = el("div", "row" + (n ? " on" : ""));
+    const info = el("div", "name");
+    info.append(el("b", "", name));
+    info.append(el("small", "", money(price) + (qty > 1 ? " × " + qty : "") + (noService && bill.s ? " · без %" : "")));
+    const step = el("div", "step");
+    const minus = el("button", "", "−"), count = el("span", "n", String(n)), plus = el("button", "", "+");
+    minus.disabled = n === 0;
+    plus.disabled = n >= qty;
+    minus.onclick = () => change(id, qty, -1);
+    plus.onclick = () => change(id, qty, +1);
+    step.append(minus, count, plus);
+    info.onclick = () => change(id, qty, n ? -n : 1);
+    row.append(info, step);
+    box.append(row);
+  }
+  box.hidden = dishes().length === 0;
+  $("onlyBox").hidden = anyPicked();
+  $("only").checked = joined;
+  updateButton();
+}
+
+function updateButton() {
+  const ok = anyPicked() || joined;
+  tg.MainButton.setText(ok ? "Готово" : "Отметь, что ты ел");
+  if (ok) tg.MainButton.enable(); else tg.MainButton.disable();
+  tg.MainButton.show();
+}
+
+function change(id, qty, d) {
+  const n = Math.max(0, Math.min(qty, (picks[id] || 0) + d));
+  if (n === (picks[id] || 0)) return;
+  picks[id] = n;
+  if (n) joined = false;  // a dish already includes the common things
+  tg.HapticFeedback.selectionChanged();
+  render();
+}
+
+function done() {
+  if (!anyPicked() && !joined) return;
+  const p = {};
+  for (const [id] of dishes()) p[id] = picks[id] || 0;
+  tg.sendData(JSON.stringify({ b: bill.b, p, j: joined }));  // closes the window; the bot answers in the chat
+}
+
+function fail(text) {
+  $("title").textContent = "Не открылось";
+  $("msg").textContent = text;
+  $("msg").hidden = false;
+}
+
+(function start() {
+  if (!tg || !tg.initData) return fail("Открой это окно кнопкой «🍽 Выбрать блюда» в чате с ботом.");
+  tg.ready();
+  tg.expand();
+  try {
+    bill = decode(new URLSearchParams(location.search).get("d") || "");
+  } catch (e) {
+    return fail("Ссылка на счёт повреждена. Открой счёт ещё раз кнопкой в группе.");
+  }
+  for (const [k, v] of Object.entries(bill.m || {})) picks[k] = v;
+  joined = !!bill.j && !anyPicked();
+  $("title").textContent = bill.t;
+  $("sub").textContent = "Отметь, что ты ел, и нажми «Готово». Сумму бот пришлёт в чат" +
+    (bill.s ? " (обслуживание " + bill.s + "% он добавит сам)." : ".");
+  const shared = bill.i.filter(it => it[4]);
+  $("sharedBox").hidden = shared.length === 0;
+  $("shared").textContent = shared.map(([, name, price, qty]) => name + " " + money(price * qty)).join(", ");
+  $("only").onchange = e => { joined = e.target.checked; updateButton(); };
+  tg.MainButton.onClick(done);
+  render();
+})();
+</script>
+</body>
+</html>

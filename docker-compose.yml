@@ -1,4 +1,5 @@
 # Everything the bot needs: the bot itself (long polling, no open ports) and its own Postgres.
+# Optional: `--profile webapp` adds Caddy, which serves the dish-picking Mini App over HTTPS (see README).
 services:
   bot:
     build: .
@@ -30,5 +31,17 @@ services:
       retries: 10
     mem_limit: 256m
 
+  caddy:  # only with --profile webapp: HTTPS for the Mini App, certificate from Let's Encrypt
+    image: caddy:2-alpine
+    profiles: [webapp]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${WEBAPP_DOMAIN:-localhost} --to bot:8080
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddydata:/data
+    depends_on: [bot]
+    mem_limit: 128m
+
 volumes:
   pgdata:
+  caddydata:

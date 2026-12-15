@@ -1,11 +1,13 @@
 """Callback data, keyboards and message texts. Change wording here, not in handlers."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import json
 from html import escape
 
 from aiogram.filters.callback_data import CallbackData
-from aiogram.types import InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from .config import Config
@@ -83,6 +85,29 @@ def card_text(number: str | None, holder: str | None) -> str:
     if not number:
         return "карта не указана"
     return f"<code>{escape(number)}</code>" + (f" ({escape(holder)})" if holder else "")
+
+
+BILL_CLOSED = "Этот счёт уже закрыт или отменён."
+NOT_MEMBER = "Отмечать могут только участники группы, где опубликован счёт."
+LOCKED = "Твоя сумма уже отправлена. Если ошибся с блюдами, напиши тому, кто платил."
+
+
+APP_BROKEN = "Не смог прочитать выбор из приложения. Открой счёт ещё раз кнопкой в группе."
+
+
+def app_text(title: str) -> str:
+    return (f"🧾 <b>{escape(title)}</b>\nНажми «🍽 Выбрать блюда» внизу, отметь, что ты ел, и нажми «Готово». "
+            "Сумму пришлю сюда.")
+
+
+def finish_text(kind: str, amount: int, cfg: Config) -> str:
+    """What someone sees after pressing "Done" (in the chat or in the Mini App)."""
+    if kind == "final":
+        return f"✅ Записал. Твоя сумма: {money(amount, cfg)}, она уже не изменится."
+    if kind == "estimate":
+        return (f"✅ Записал. Твоя доля сейчас {money(amount, cfg)}. Когда платил закроет счёт, "
+                "я пришлю точную сумму и карту.")
+    return "Ты ничего не отметил. Если передумаешь, нажми кнопку в группе ещё раз."
 
 
 STATUS = {"pending": "⏳", "reported": "🕓", "confirmed": "✅"}
@@ -263,6 +288,26 @@ def pick_kb(bill_id: int, items: list[Item], mine: dict[int, int]) -> InlineKeyb
     rows += [1, 1]
     b.adjust(*rows)
     return b.as_markup()
+
+
+MAX_APP_URL = 4000  # a bigger bill does not fit in the Mini App link: then dishes are picked with the buttons
+
+
+def picker_url(webapp_url: str, bill, items: list[Item], mine: dict[int, int], joined: bool, cfg: Config) -> str | None:
+    """The Mini App link with the whole bill inside, so the page needs no server: it reads the dishes from the link
+    and answers the bot with Telegram's sendData. None if the bill is too big for a link."""
+    data = {"b": bill["id"], "t": bill["title"], "c": cfg.currency, "s": float(bill["service_percent"]),
+            "i": [[it.id, it.name, it.unit_price, it.qty, int(it.shared), int(it.no_service)] for it in items],
+            "m": {str(k): v for k, v in mine.items() if v}, "j": int(joined)}
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    url = f"{webapp_url}/?d=" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return url if len(url) <= MAX_APP_URL else None
+
+
+def app_kb(url: str) -> ReplyKeyboardMarkup:
+    """Only a keyboard button lets the Mini App answer through Telegram (sendData); inline buttons cannot."""
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="🍽 Выбрать блюда", web_app=WebAppInfo(url=url))]],
+                               resize_keyboard=True, one_time_keyboard=True)
 
 
 def debt_kb(debt_id: int) -> InlineKeyboardMarkup:

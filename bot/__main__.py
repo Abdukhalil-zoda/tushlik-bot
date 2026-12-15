@@ -6,7 +6,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
 
-from . import config, db, scheduler
+from . import config, db, scheduler, webapp
 from .core import Ctx
 from .handlers import bills, debts, donations, group, start
 
@@ -21,7 +21,7 @@ async def main() -> None:
 
     dp = Dispatcher(ctx=ctx)
     # Order matters: form states (card, receipt, donation amount) must win over the generic JSON handler.
-    dp.include_routers(start.router, debts.router, donations.router, bills.router, group.router)
+    dp.include_routers(bills.app_router, start.router, debts.router, donations.router, bills.router, group.router)
 
     await bot.set_my_commands([
         BotCommand(command="menu", description="Меню"),
@@ -37,10 +37,13 @@ async def main() -> None:
     ], scope=BotCommandScopeAllGroupChats())
 
     tick = asyncio.create_task(scheduler.run(ctx))
+    site = await webapp.start(ctx) if cfg.webapp_url else None  # serves the dish-picker page, nothing else
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         tick.cancel()
+        if site:
+            await site.cleanup()
         await pool.close()
 
 

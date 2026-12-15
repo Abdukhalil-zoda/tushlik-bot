@@ -145,6 +145,18 @@ class Repo:
             """INSERT INTO claims (item_id, user_id, units) VALUES ($1, $2, $3)
                ON CONFLICT (item_id, user_id) DO UPDATE SET units = $3""", item_id, uid, units)
 
+    async def set_picks(self, bid: int, uid: int, picks: dict[int, int], joined: bool) -> None:
+        """All of one person's portions at once (the Mini App sends them together), plus whether they share the common things."""
+        async with self.pool.acquire() as c, c.transaction():
+            await c.executemany(
+                """INSERT INTO claims (item_id, user_id, units) VALUES ($1, $2, $3)
+                   ON CONFLICT (item_id, user_id) DO UPDATE SET units = $3""",
+                [(iid, uid, n) for iid, n in picks.items()])
+            if joined:
+                await c.execute("INSERT INTO participants (bill_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", bid, uid)
+            else:
+                await c.execute("DELETE FROM participants WHERE bill_id = $1 AND user_id = $2", bid, uid)
+
     # debts -----------------------------------------------------------------
     async def create_debts(self, bid: int, amounts: dict[int, int]) -> None:
         async with self.pool.acquire() as c, c.transaction():

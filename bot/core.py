@@ -12,7 +12,7 @@ from aiogram.types import InlineKeyboardMarkup
 from . import ui
 from .config import Config
 from .db import Repo
-from .split import Split, compute
+from .split import Item, Split, compute
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +33,33 @@ async def dm(ctx: Ctx, uid: int, text: str, kb: InlineKeyboardMarkup | None = No
     except (TelegramForbiddenError, TelegramBadRequest) as e:
         log.info("dm to %s failed: %s", uid, e)
         return False
+
+
+MEMBER = {"creator", "administrator", "member", "restricted"}
+
+
+async def is_member(bot: Bot, chat_id: int, uid: int) -> bool:
+    try:
+        cm = await bot.get_chat_member(chat_id, uid)
+    except TelegramBadRequest:
+        return False
+    return cm.status in MEMBER
+
+
+async def locked(ctx: Ctx, bill, uid: int) -> bool:
+    """Bills with "people": after someone got their amount early, their picks are frozen (the amount is already sent)."""
+    return bool(bill["people"]) and uid != bill["payer_id"] and await ctx.repo.debt_for(bill["id"], uid) is not None
+
+
+async def picking_problem(ctx: Ctx, bill, uid: int) -> str | None:
+    """Why this person cannot mark dishes in this bill right now, or None if they can."""
+    if not bill or bill["status"] != "open":
+        return ui.BILL_CLOSED
+    if bill["chat_id"] and not await is_member(ctx.bot, bill["chat_id"], uid):
+        return ui.NOT_MEMBER
+    if await locked(ctx, bill, uid):
+        return ui.LOCKED
+    return None
 
 
 async def split_of(ctx: Ctx, bid: int):
@@ -59,6 +86,54 @@ async def refresh_group(ctx: Ctx, bid: int) -> None:
     except TelegramBadRequest as e:
         if "not modified" not in str(e):
             log.warning("refresh bill %s: %s", bid, e)
+
+
+def read_picks(data: object, items: list[Item]) -> tuple[dict[int, int], bool]:
+    """The Mini App's answer -> every dish of the bill with portions (0..qty), and whether they share the common things.
+    `data` is {"p": {item_id: portions}, "j": bool}. Unknown ids are ignored; a wrong shape raises ValueError."""
+    raw = data.get("p") if isinstance(data, dict) else None
+    if not isinstance(raw, dict) or len(raw) > 500:
+        raise ValueError("p must be an object")
+    dishes = {it.id: it for it in items if not it.shared}
+    picks = dict.fromkeys(dishes, 0)
+    for k, v in raw.items():
+        if not str(k).isdigit() or type(v) is not int:
+            raise ValueError("p: id -> whole number")
+        if int(k) in dishes:
+            picks[int(k)] = max(0, min(dishes[int(k)].qty, v))
+    joined = any(picks.values()) or data.get("j") is True
+    return picks, joined
+
+
+@dataclass
+class Finish:
+    kind: str  # final: the amount is fixed and sent with the card | estimate: may change until closing | none: picked nothing
+    amount: int = 0
+    sent: bool = True  # False: the private message with the amount did not reach them (never started the bot)
+
+
+async def finish_picks(ctx: Ctx, bid: int, uid: int) -> Finish:
+    """Someone pressed "Done": update the group message; on a bill with "people" send their final amount right away."""
+    bill = await ctx.repo.bill(bid)
+    await refresh_group(ctx, bid)
+    _, _, _, _, s = await split_of(ctx, bid)
+    if bill["people"] and uid != bill["payer_id"] and s.amounts.get(uid, 0) > 0:
+        # The bill says how many ate, so this amount will not change: send it now, no need to wait for the rest.
+        amount = s.amounts[uid]
+        if not await ctx.repo.create_debt(bid, uid, amount):
+            return Finish("final", amount)
+        d = await ctx.repo.debt_for(bid, uid)
+        sent = await send_debt(ctx, d, bill, await ctx.repo.user(bill["payer_id"]))
+        u = await ctx.repo.user(uid)
+        await dm(ctx, bill["payer_id"],
+                 f"🧾 {ui.who(uid, u['first_name'], u['username'])} отметился в «{ui.escape(bill['title'])}»: "
+                 f"{ui.money(amount, ctx.cfg)}. Когда деньги придут, нажми кнопку.",
+                 ui.payer_paid_kb(d["id"], bid, uid))
+        await refresh_group(ctx, bid)
+        return Finish("final", amount, sent)
+    if uid in s.amounts:
+        return Finish("estimate", s.amounts[uid])
+    return Finish("none")
 
 
 async def close_bill(ctx: Ctx, bid: int) -> int:
