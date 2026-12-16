@@ -9,7 +9,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from .. import ui
-from ..core import Ctx, dm, maybe_done, refresh_group, send_debt
+from ..core import Ctx, dm, maybe_done, refresh_group, send_debt, support_text
 
 router = Router()
 PING_GAP = dt.timedelta(minutes=10)
@@ -122,8 +122,7 @@ async def payer(cb: CallbackQuery, callback_data: ui.DebtA, ctx: Ctx):
     if a == "ok":
         if await ctx.repo.confirm_debt(d["id"]):
             await dm(ctx, d["user_id"], f"✅ Платёж {ui.money(d['amount'], ctx.cfg)} за «{ui.escape(bill['title'])}» "
-                                        "подтверждён. Спасибо!\n\nЕсли бот помог — можно поддержать сервер или купить "
-                                        "автору кофе.", ui.donate_nudge_kb())
+                                        "подтверждён. Спасибо!\n\n" + await support_text(ctx), ui.donate_nudge_kb())
             await refresh_group(ctx, bill["id"])
             await maybe_done(ctx, bill["id"])
         await cb.answer("Подтвердил")

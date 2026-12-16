@@ -174,7 +174,22 @@ async def maybe_done(ctx: Ctx, bid: int) -> None:
         total = sum(d["amount"] for d in debts)
         await dm(ctx, bill["payer_id"],
                  f"🎉 Все скинули за «{ui.escape(bill['title'])}»: {ui.money(total, ctx.cfg)}.\n\n"
-                 "Если бот помог — можно поддержать сервер или купить автору кофе.", ui.donate_nudge_kb())
+                 + await support_text(ctx), ui.donate_nudge_kb())
+
+
+async def support_text(ctx: Ctx) -> str:
+    """The "support the bot" nudge with the all-time top 5 donors under it."""
+    rows = await ctx.repo.leaderboard(None, None, limit=5)
+    lines = ["Если бот помог — можно поддержать сервер или купить автору кофе."]
+    if rows:
+        lines.append("\n🏆 <b>Топ-5 донатов за всё время</b>")
+        medals = ["🥇", "🥈", "🥉"]
+        for i, r in enumerate(rows):
+            name = ui.escape(r["first_name"] or r["username"] or "")
+            lines.append(f"{medals[i] if i < 3 else f'{i + 1}.'} {name} — {ui.money(r['total'], ctx.cfg)}")
+    else:
+        lines.append("\n🏆 В лидерборде пока никого — стань первым.")
+    return "\n".join(lines)
 
 
 def month_bounds(day: dt.date, tz) -> tuple[dt.datetime, dt.datetime]:
