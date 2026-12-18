@@ -184,10 +184,10 @@ def test_final_amount_when_dm_is_forbidden_comes_back_with_the_card():
     assert [chat for chat, _ in ctx.bot.sent] == [PAYER]   # only the payer hears about it
 
 
-def test_final_amount_with_dm_working_does_not_return_the_card():
+def test_final_amount_with_dm_working_also_returns_the_card_for_the_window():
     ctx = make(Repo(people=2))
     status, data = post(ctx, {"b": 7, "p": {"1": 1}})
-    assert status == 200 and data["dm"] and data["pay"] is None
+    assert status == 200 and data["dm"] and data["pay"]["card"] == "8600 0000 0000 0000"
     assert {chat for chat, _ in ctx.bot.sent} == {ALI, PAYER}
 
 

@@ -11,7 +11,7 @@ Layout:
 - `bot/webapp.py` + `bot/static/picker.html` — optional Mini App, ONLY for picking dishes (on when `WEBAPP_URL` is set).
   The group button (`ui.mark_url`) opens it by link with start_param `b<id>`; the page uses `GET /api/bill` and
   `POST /api/picks`, authorised by Telegram initData (`bot/initdata.py`; the user id comes only from validated initData),
-  and the result goes to the user's DM (shown on the page only if the DM fails). Fallback from the DM: the bill rides in
+  and the result goes to the user's DM; with an exact amount the page also shows the card (copy button), and its main button opens the bot chat. Fallback from the DM: the bill rides in
   the link (`ui.picker_url`), picks come back via `sendData` as `web_app_data` (`bills.from_app`). No money math in JS.
   Never log initData, query strings or request bodies.
   Picking rules shared with the chat buttons live in `core` (`picking_problem`, `read_picks`, `finish_picks`).

@@ -124,7 +124,7 @@ async def post_picks(request: web.Request) -> web.Response:
     delivered = await dm(ctx, uid, text) and f.sent  # never anything personal in the group
     out = {"ok": True, "kind": f.kind, "amount": f.amount, "text": text, "dm": delivered, "bot": ctx.username,
            "note": ui.API_IN_DM if delivered else ui.API_NO_DM, "pay": None}
-    if not delivered and f.kind == "final":  # the private message with the card did not arrive: show it on the page
+    if f.kind == "final":  # the exact amount is known: show where to pay right in the window (it is private to this user)
         payer = await ctx.repo.user(bill["payer_id"])
         out["pay"] = {"to": payer["first_name"] or payer["username"] or "", "card": payer["card_number"] or "",
                       "holder": payer["card_holder"] or "", "amount": ui.money(f.amount, ctx.cfg)}

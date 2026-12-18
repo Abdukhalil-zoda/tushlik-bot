@@ -41,6 +41,8 @@
   .pay code { font: 600 18px/1.3 ui-monospace, Menlo, monospace; user-select: all; -webkit-user-select: all; }
   .open { display: block; width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 12px;
           background: var(--bg); color: var(--accent); font-size: 16px; }
+  .copy { margin-left: 6px; padding: 4px 10px; border: 0; border-radius: 8px; background: var(--accent);
+          color: var(--tg-theme-button-text-color, #fff); font-size: 13px; vertical-align: middle; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -57,7 +59,7 @@
 <div id="msg" class="msg" hidden></div>
 <div id="pay" class="pay" hidden>
   <div id="payAmount"></div>
-  <div>Карта: <code id="payCard"></code></div>
+  <div>Карта: <code id="payCard"></code> <button id="copyCard" class="copy" type="button">Скопировать</button></div>
   <div id="payTo"></div>
 </div>
 <button id="openBot" class="open" hidden>Открыть чат с ботом</button>
@@ -192,20 +194,32 @@ function showResult(res) {
   $("msg").textContent = res.text + "\n\n" + res.note;
   $("msg").style.whiteSpace = "pre-line";
   $("msg").hidden = false;
-  if (res.pay) {  // the private message with the card did not reach the person: the card is shown here instead
+  if (res.pay) {  // exact amount known: where to pay is shown here too, with a copy button
     $("payAmount").textContent = "Перевести " + res.pay.to + ": " + res.pay.amount;
     $("payCard").textContent = res.pay.card || "не указана";
     $("payTo").textContent = res.pay.holder ? "На имя: " + res.pay.holder : "";
+    $("copyCard").hidden = !res.pay.card;
+    $("copyCard").onclick = () => copyCard(res.pay.card);
     $("pay").hidden = false;
   }
-  if (!res.dm) {
-    $("openBot").hidden = false;
-    $("openBot").onclick = () => tg.openTelegramLink("https://t.me/" + encodeURIComponent(res.bot));
-  }
+  // After «Готово» the next step is the chat with the bot (amount, card, «Я оплатил», reminders): offer it as the main button.
+  const openBot = () => { tg.openTelegramLink("https://t.me/" + encodeURIComponent(res.bot)); tg.close(); };
+  $("openBot").hidden = true;
   tg.MainButton.offClick(done);
-  tg.MainButton.setText("Закрыть");
+  tg.MainButton.setText("💬 Перейти в чат с ботом");
   tg.MainButton.enable();
-  tg.MainButton.onClick(() => tg.close());
+  tg.MainButton.onClick(openBot);
+}
+
+function copyCard(card) {
+  const ok = () => { $("copyCard").textContent = "Скопировано"; tg.HapticFeedback.notificationOccurred("success"); };
+  const pick = () => { const r = document.createRange(); r.selectNodeContents($("payCard"));
+                       const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(card.replace(/\s+/g, "")).then(ok, pick);
+  } else {
+    pick();
+  }
 }
 
 function fail(text) {
