@@ -1,5 +1,8 @@
+from dataclasses import replace
 from decimal import Decimal
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from bot import ui
 from bot.config import Config
@@ -22,7 +25,7 @@ def test_open_bill_shows_estimates_and_escapes_html():
     text = ui.bill_text(CFG, bill("open"), PAYER, ITEMS, claims, PEOPLE, s)
     assert "Обед &amp; чай" in text and "Чай &lt;горячий&gt;" in text
     assert "предварительно" in text and "Не выбрано" not in text
-    kb = ui.bill_kb(bill("open"), "tushlik_bot")
+    kb = ui.bill_kb(bill("open"), "tushlik_bot", CFG)
     assert kb.inline_keyboard[0][0].url == "https://t.me/tushlik_bot?start=b7"
 
 
@@ -33,7 +36,20 @@ def test_closed_bill_tags_debtors_with_status():
     text = ui.bill_text(CFG, bill("closed"), PAYER, ITEMS, claims, PEOPLE, s, debts)
     assert '🕓 <a href="tg://user?id=2">Али</a> — 56 200 сум' in text
     assert "Не выбрано: Плов ×2" in text
-    assert ui.bill_kb(bill("closed"), "x") is None
+    assert ui.bill_kb(bill("closed"), "x", CFG) is None
+
+
+@pytest.mark.parametrize("url, short, want", [
+    ("", "", "https://t.me/tushlik_bot?start=b7"),            # no Mini App: deep link to the private chat
+    ("", "pick", "https://t.me/tushlik_bot?start=b7"),        # a short name alone does not turn the app on
+    ("https://app.example", "", "https://t.me/tushlik_bot?startapp=b7"),  # the bot's Main Mini App
+    ("https://app.example", "pick", "https://t.me/tushlik_bot/pick?startapp=b7"),  # an app from /newapp
+])
+def test_group_button_opens_the_mini_app_when_it_is_on(url, short, want):
+    cfg = replace(CFG, webapp_url=url, webapp_short_name=short)
+    assert ui.mark_url(7, "tushlik_bot", cfg) == want
+    assert ui.bill_kb(bill("open"), "tushlik_bot", cfg).inline_keyboard[0][0].url == want
+    assert ui.share_kb(7, "tushlik_bot", cfg).inline_keyboard[0][0].url == want
 
 
 def test_server_goal_and_bar():
@@ -89,7 +105,7 @@ def test_kick_callback_fits_and_roundtrips():
 
 def test_share_kb_is_only_the_deep_link():
     from bot import ui
-    kb = ui.share_kb(42, "EZ_calcbot")
+    kb = ui.share_kb(42, "EZ_calcbot", CFG)
     buttons = [b for r in kb.inline_keyboard for b in r]
     assert len(buttons) == 1 and buttons[0].url == "https://t.me/EZ_calcbot?start=b42"
     assert len(ui.BillA(bill=2147483647, a="nogroup").pack().encode()) <= 64

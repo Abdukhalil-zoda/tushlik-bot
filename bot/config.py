@@ -23,6 +23,7 @@ class Config:
     tz: ZoneInfo
     webapp_url: str = ""          # public HTTPS address of the Mini App; empty = picking only with buttons
     webapp_port: int = 8080       # where the Mini App and its API listen inside the container
+    webapp_short_name: str = ""   # BotFather /newapp short name; empty = the bot's Main Mini App opens from links
 
     @property
     def server_goal_usd(self) -> Decimal:
@@ -50,4 +51,5 @@ def load() -> Config:
         tz=ZoneInfo(e.get("TZ", "Asia/Tashkent")),
         webapp_url=e.get("WEBAPP_URL", "").rstrip("/"),
         webapp_port=int(e.get("WEBAPP_PORT", "8080")),
+        webapp_short_name=e.get("WEBAPP_SHORT_NAME", "").strip().strip("/"),
     )

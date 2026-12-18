@@ -120,7 +120,7 @@ async def nogroup(cb: CallbackQuery, callback_data: ui.BillA, ctx: Ctx):
     await cb.message.edit_text(
         "✅ Счёт открыт без группы. Как поделиться:\n"
         f"• нажми «📤 Отправить в чат» или в любом чате набери <code>@{ctx.username}</code> и выбери этот счёт;\n"
-        f"• или скинь ссылку: https://t.me/{ctx.username}?start=b{bid}\n\n"
+        f"• или скинь ссылку: {ui.mark_url(bid, ctx.username, ctx.cfg)}\n\n"
         "Каждый, кто откроет, отметит своё. Закрыть счёт: /menu → 📋 Мои счета.", reply_markup=b.as_markup())
     await cb.answer()
     await open_picker(cb.message, ctx, bid, uid=cb.from_user.id)
@@ -142,7 +142,7 @@ async def inline_bills(q: InlineQuery, ctx: Ctx):
         results.append(InlineQueryResultArticle(
             id=f"b{bill['id']}", title=bill["title"], description=f"Итого {ui.money(total, ctx.cfg)}{people}",
             input_message_content=InputTextMessageContent(message_text=msg, parse_mode="HTML"),
-            reply_markup=ui.share_kb(bill["id"], ctx.username)))
+            reply_markup=ui.share_kb(bill["id"], ctx.username, ctx.cfg)))
     button = None if results else InlineQueryResultsButton(text="Нет открытых счетов без группы", start_parameter="new")
     await q.answer(results, cache_time=5, is_personal=True, button=button)
 
@@ -163,7 +163,7 @@ async def post(cb: CallbackQuery, callback_data: ui.Post, ctx: Ctx):
     payer = await ctx.repo.user(bill["payer_id"])
     opened = dict(bill) | {"status": "open"}
     msg = await ctx.bot.send_message(callback_data.chat, ui.bill_text(ctx.cfg, opened, payer, items, claims, people, s),
-                                     reply_markup=ui.bill_kb(opened, ctx.username), disable_web_page_preview=True)
+                                     reply_markup=ui.bill_kb(opened, ctx.username, ctx.cfg), disable_web_page_preview=True)
     await ctx.repo.publish(bill["id"], callback_data.chat, msg.message_id)
     await cb.message.edit_text("✅ Счёт отправлен в группу. Твои блюда из JSON («me») уже отмечены — проверь или поправь:")
     await cb.answer()

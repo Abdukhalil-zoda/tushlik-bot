@@ -253,17 +253,27 @@ def bill_text(cfg: Config, bill, payer, items: list[Item], claims: dict[int, dic
     return "\n".join(lines)
 
 
-def share_kb(bill_id: int, bot_username: str) -> InlineKeyboardMarkup:
+def mark_url(bill_id: int, bot_username: str, cfg: Config) -> str:
+    """The "mark what I ate" link. With the Mini App on, it opens the dish picker right away (Telegram passes `b<id>`
+    to the page as start_param); without it, a deep link to the private chat, where the dishes are picked with buttons."""
+    if not cfg.webapp_url:
+        return f"https://t.me/{bot_username}?start=b{bill_id}"
+    if cfg.webapp_short_name:  # an app made with BotFather /newapp
+        return f"https://t.me/{bot_username}/{cfg.webapp_short_name}?startapp=b{bill_id}"
+    return f"https://t.me/{bot_username}?startapp=b{bill_id}"  # the bot's Main Mini App
+
+
+def share_kb(bill_id: int, bot_username: str, cfg: Config) -> InlineKeyboardMarkup:
     """For a bill shared outside a group (inline mode, a forwarded message): only the link that opens the picker."""
     b = InlineKeyboardBuilder()
-    b.button(text="🍽 Отметить, что я ел", url=f"https://t.me/{bot_username}?start=b{bill_id}")
+    b.button(text="🍽 Отметить, что я ел", url=mark_url(bill_id, bot_username, cfg))
     return b.as_markup()
 
 
-def bill_kb(bill, bot_username: str) -> InlineKeyboardMarkup | None:
+def bill_kb(bill, bot_username: str, cfg: Config) -> InlineKeyboardMarkup | None:
     b = InlineKeyboardBuilder()
     if bill["status"] == "open":
-        b.button(text="🍽 Отметить, что я ел", url=f"https://t.me/{bot_username}?start=b{bill['id']}")
+        b.button(text="🍽 Отметить, что я ел", url=mark_url(bill["id"], bot_username, cfg))
         b.button(text="✅ Закрыть счёт (для платившего)", callback_data=BillA(bill=bill["id"], a="close"))
         b.adjust(1)
         return b.as_markup()

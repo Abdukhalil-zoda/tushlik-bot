@@ -82,7 +82,7 @@ async def refresh_group(ctx: Ctx, bid: int) -> None:
     text = ui.bill_text(ctx.cfg, bill, payer, items, claims, people, s, debts)
     try:
         await ctx.bot.edit_message_text(text, chat_id=bill["chat_id"], message_id=bill["group_message_id"],
-                                        reply_markup=ui.bill_kb(bill, ctx.username), disable_web_page_preview=True)
+                                        reply_markup=ui.bill_kb(bill, ctx.username, ctx.cfg), disable_web_page_preview=True)
     except TelegramBadRequest as e:
         if "not modified" not in str(e):
             log.warning("refresh bill %s: %s", bid, e)
