@@ -94,6 +94,15 @@ LOCKED = "Твоя сумма уже отправлена. Если ошибся
 
 APP_BROKEN = "Не смог прочитать выбор из приложения. Открой счёт ещё раз кнопкой в группе."
 
+# Mini App API (webapp.py): short answers the page shows as they are (plain text, no HTML).
+API_AUTH = "Не получилось проверить, кто ты. Закрой окно и открой счёт ещё раз кнопкой в группе."
+API_BAD = "Не понял запрос. Закрой окно и открой счёт ещё раз кнопкой в группе."
+API_TOO_BIG = "Слишком большой запрос."
+API_NO_BILL = "Такого счёта нет. Открой счёт кнопкой в группе."
+API_FAILED = "Что-то сломалось на сервере. Попробуй ещё раз чуть позже."
+API_IN_DM = "Подробности я прислал в чат с ботом."
+API_NO_DM = "Не могу написать тебе в личку: открой чат с ботом и нажми «Старт», туда придут сумма, карта и напоминания."
+
 
 def app_text(title: str) -> str:
     return (f"🧾 <b>{escape(title)}</b>\nНажми «🍽 Выбрать блюда» внизу, отметь, что ты ел, и нажми «Готово». "
@@ -303,13 +312,17 @@ def pick_kb(bill_id: int, items: list[Item], mine: dict[int, int]) -> InlineKeyb
 MAX_APP_URL = 4000  # a bigger bill does not fit in the Mini App link: then dishes are picked with the buttons
 
 
+def picker_data(bill, items: list[Item], mine: dict[int, int], joined: bool, cfg: Config) -> dict:
+    """What the dish picker page shows: in the link (picker_url) or from the API (webapp, GET /api/bill)."""
+    return {"b": bill["id"], "t": bill["title"], "c": cfg.currency, "s": float(bill["service_percent"]),
+            "i": [[it.id, it.name, it.unit_price, it.qty, int(it.shared), int(it.no_service)] for it in items],
+            "m": {str(k): v for k, v in mine.items() if v}, "j": int(joined)}
+
+
 def picker_url(webapp_url: str, bill, items: list[Item], mine: dict[int, int], joined: bool, cfg: Config) -> str | None:
     """The Mini App link with the whole bill inside, so the page needs no server: it reads the dishes from the link
     and answers the bot with Telegram's sendData. None if the bill is too big for a link."""
-    data = {"b": bill["id"], "t": bill["title"], "c": cfg.currency, "s": float(bill["service_percent"]),
-            "i": [[it.id, it.name, it.unit_price, it.qty, int(it.shared), int(it.no_service)] for it in items],
-            "m": {str(k): v for k, v in mine.items() if v}, "j": int(joined)}
-    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    raw = json.dumps(picker_data(bill, items, mine, joined, cfg), ensure_ascii=False, separators=(",", ":")).encode()
     url = f"{webapp_url}/?d=" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
     return url if len(url) <= MAX_APP_URL else None
 

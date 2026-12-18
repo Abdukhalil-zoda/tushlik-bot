@@ -31,7 +31,7 @@ async def dm(ctx: Ctx, uid: int, text: str, kb: InlineKeyboardMarkup | None = No
         await ctx.bot.send_message(uid, text, reply_markup=kb, disable_web_page_preview=True)
         return True
     except (TelegramForbiddenError, TelegramBadRequest) as e:
-        log.info("dm to %s failed: %s", uid, e)
+        log.info("dm failed: %s", type(e).__name__)  # no user id or text in the log
         return False
 
 
