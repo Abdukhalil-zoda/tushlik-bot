@@ -36,6 +36,11 @@
   label.only { display: flex; gap: 10px; align-items: center; padding: 12px; border-top: 1px solid var(--sep); }
   label.only input { width: 20px; height: 20px; accent-color: var(--accent); }
   .msg { background: var(--bg); border-radius: 12px; padding: 16px; margin-top: 8px; }
+  .pay { background: var(--bg); border-radius: 12px; padding: 12px 16px; margin-top: 12px; }
+  .pay div { padding: 4px 0; }
+  .pay code { font: 600 18px/1.3 ui-monospace, Menlo, monospace; user-select: all; -webkit-user-select: all; }
+  .open { display: block; width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 12px;
+          background: var(--bg); color: var(--accent); font-size: 16px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -50,13 +55,23 @@
   </div>
 </div>
 <div id="msg" class="msg" hidden></div>
+<div id="pay" class="pay" hidden>
+  <div id="payAmount"></div>
+  <div>Карта: <code id="payCard"></code></div>
+  <div id="payTo"></div>
+</div>
+<button id="openBot" class="open" hidden>Открыть чат с ботом</button>
 
 <script>
 "use strict";
-// No server calls: the bill comes inside the link (?d=), the answer goes back through Telegram (sendData).
+// Two ways in, both without money math here (the bot counts):
+// - from the group button (t.me/<bot>?startapp=b<id>): start_param is "b<id>"; the bill comes from GET api/bill and the
+//   picks go to POST api/picks, authorised with Telegram's signed initData. The bot answers in the private chat.
+// - from the keyboard button in the private chat: the bill is inside the link (?d=) and the answer goes back through
+//   Telegram (sendData), which only works for windows opened by a keyboard button.
 const tg = window.Telegram && Telegram.WebApp;
 const $ = id => document.getElementById(id);
-let bill = null, picks = {}, joined = false;
+let bill = null, picks = {}, joined = false, viaApi = false, busy = false;
 
 function decode(s) {
   const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4);
@@ -107,11 +122,12 @@ function render() {
 function updateButton() {
   const ok = anyPicked() || joined;
   tg.MainButton.setText(ok ? "Готово" : "Отметь, что ты ел");
-  if (ok) tg.MainButton.enable(); else tg.MainButton.disable();
+  if (ok && !busy) tg.MainButton.enable(); else tg.MainButton.disable();
   tg.MainButton.show();
 }
 
 function change(id, qty, d) {
+  if (busy) return;
   const n = Math.max(0, Math.min(qty, (picks[id] || 0) + d));
   if (n === (picks[id] || 0)) return;
   picks[id] = n;
@@ -120,34 +136,91 @@ function change(id, qty, d) {
   render();
 }
 
-function done() {
-  if (!anyPicked() && !joined) return;
+function payload() {
   const p = {};
   for (const [id] of dishes()) p[id] = picks[id] || 0;
-  tg.sendData(JSON.stringify({ b: bill.b, p, j: joined }));  // closes the window; the bot answers in the chat
+  return { b: bill.b, p, j: joined };
+}
+
+function done() {
+  if (busy || (!anyPicked() && !joined)) return;
+  if (!viaApi) return tg.sendData(JSON.stringify(payload()));  // closes the window; the bot answers in the chat
+  const user = tg.initDataUnsafe.user || {};
+  // The bot may write first only if the person started it or allowed it: ask once, then save either way
+  // (if it still cannot write, the server returns the result and this page shows it).
+  if (!user.allows_write_to_pm && tg.isVersionAtLeast("6.9")) {
+    busy = true;
+    tg.requestWriteAccess(() => { busy = false; save(); });
+  } else {
+    save();
+  }
+}
+
+async function api(method, path, body) {
+  const r = await fetch(new URL(path, location.href), {
+    method, cache: "no-store", credentials: "omit",
+    headers: Object.assign({ "Authorization": "tma " + tg.initData }, body ? { "Content-Type": "application/json" } : {}),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await r.json(); } catch (e) { /* not JSON: a proxy error page */ }
+  if (!r.ok || !data) throw new Error((data && data.error) || "Сервер не ответил. Попробуй ещё раз чуть позже.");
+  return data;
+}
+
+async function save() {
+  busy = true;
+  updateButton();
+  tg.MainButton.showProgress(false);
+  try {
+    showResult(await api("POST", "api/picks", payload()));
+  } catch (e) {
+    busy = false;
+    $("msg").textContent = e.message;
+    $("msg").hidden = false;
+    tg.HapticFeedback.notificationOccurred("error");
+    updateButton();
+  } finally {
+    tg.MainButton.hideProgress();
+  }
+}
+
+function showResult(res) {
+  tg.HapticFeedback.notificationOccurred("success");
+  for (const id of ["dishes", "sharedBox", "sub"]) $(id).hidden = true;
+  $("title").textContent = "Записал";
+  $("msg").textContent = res.text + "\n\n" + res.note;
+  $("msg").style.whiteSpace = "pre-line";
+  $("msg").hidden = false;
+  if (res.pay) {  // the private message with the card did not reach the person: the card is shown here instead
+    $("payAmount").textContent = "Перевести " + res.pay.to + ": " + res.pay.amount;
+    $("payCard").textContent = res.pay.card || "не указана";
+    $("payTo").textContent = res.pay.holder ? "На имя: " + res.pay.holder : "";
+    $("pay").hidden = false;
+  }
+  if (!res.dm) {
+    $("openBot").hidden = false;
+    $("openBot").onclick = () => tg.openTelegramLink("https://t.me/" + encodeURIComponent(res.bot));
+  }
+  tg.MainButton.offClick(done);
+  tg.MainButton.setText("Закрыть");
+  tg.MainButton.enable();
+  tg.MainButton.onClick(() => tg.close());
 }
 
 function fail(text) {
   $("title").textContent = "Не открылось";
   $("msg").textContent = text;
   $("msg").hidden = false;
+  if (tg && tg.MainButton) tg.MainButton.hide();
 }
 
-(function start() {
-  // Not initData: a window opened by a keyboard button (the only kind that may sendData) gets none.
-  // platform is "unknown" only outside Telegram, e.g. the link opened in a plain browser.
-  if (!tg || tg.platform === "unknown") return fail("Открой это окно кнопкой «🍽 Выбрать блюда» в чате с ботом.");
-  tg.ready();
-  tg.expand();
-  try {
-    bill = decode(new URLSearchParams(location.search).get("d") || "");
-  } catch (e) {
-    return fail("Ссылка на счёт повреждена. Открой счёт ещё раз кнопкой в группе.");
-  }
+function show(data) {
+  bill = data;
   for (const [k, v] of Object.entries(bill.m || {})) picks[k] = v;
   joined = !!bill.j && !anyPicked();
   $("title").textContent = bill.t;
-  $("sub").textContent = "Отметь, что ты ел, и нажми «Готово». Сумму бот пришлёт в чат" +
+  $("sub").textContent = "Отметь, что ты ел, и нажми «Готово». Сумму бот пришлёт в чат с ним" +
     (bill.s ? " (обслуживание " + bill.s + "% он добавит сам)." : ".");
   const shared = bill.i.filter(it => it[4]);
   $("sharedBox").hidden = shared.length === 0;
@@ -155,6 +228,30 @@ function fail(text) {
   $("only").onchange = e => { joined = e.target.checked; updateButton(); };
   tg.MainButton.onClick(done);
   render();
+}
+
+(async function start() {
+  // platform is "unknown" only outside Telegram, e.g. the link opened in a plain browser.
+  if (!tg || tg.platform === "unknown") return fail("Открой счёт кнопкой «🍽 Отметить, что я ел» в группе.");
+  tg.ready();
+  tg.expand();
+  const inLink = new URLSearchParams(location.search).get("d");
+  if (inLink) {  // keyboard button in the private chat: no initData there, the bill is in the link
+    try {
+      return show(decode(inLink));
+    } catch (e) {
+      return fail("Ссылка на счёт повреждена. Открой счёт ещё раз кнопкой в группе.");
+    }
+  }
+  const m = /^b(\d{1,10})$/.exec(tg.initDataUnsafe.start_param || "");
+  if (!m || !tg.initData) return fail("Открой счёт кнопкой «🍽 Отметить, что я ел» в группе.");
+  viaApi = true;
+  $("title").textContent = "Загружаю…";
+  try {
+    show(await api("GET", "api/bill?b=" + m[1]));
+  } catch (e) {
+    fail(e.message);
+  }
 })();
 </script>
 </body>
