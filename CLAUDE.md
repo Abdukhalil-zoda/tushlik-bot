@@ -9,8 +9,11 @@ Layout:
 - `bot/ui.py` — all texts, keyboards and callback data (≤ 64 bytes). User-facing language: Russian.
 - `bot/core.py` — shared actions: recompute a bill, refresh the group message, close a bill, notify.
 - `bot/webapp.py` + `bot/static/picker.html` — optional Mini App, ONLY for picking dishes (on when `WEBAPP_URL` is set).
-  No API: the bill rides in the link (`ui.picker_url`), picks come back via Telegram `sendData` as `web_app_data`
-  (`bills.from_app`), so the window opens from a reply-keyboard button in the DM. No money math in JS.
+  The group button (`ui.mark_url`) opens it by link with start_param `b<id>`; the page uses `GET /api/bill` and
+  `POST /api/picks`, authorised by Telegram initData (`bot/initdata.py`; the user id comes only from validated initData),
+  and the result goes to the user's DM (shown on the page only if the DM fails). Fallback from the DM: the bill rides in
+  the link (`ui.picker_url`), picks come back via `sendData` as `web_app_data` (`bills.from_app`). No money math in JS.
+  Never log initData, query strings or request bodies.
   Picking rules shared with the chat buttons live in `core` (`picking_problem`, `read_picks`, `finish_picks`).
 - `bot/handlers/` — start (menu, card), bills (JSON → group → picking → close → my bills),
   debts (receipt, paid, postpone, confirm, ping), donations (server/coffee, owner confirms, leaderboard), group.
